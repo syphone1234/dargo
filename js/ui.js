@@ -1,14 +1,17 @@
 /* ==========================================================================
-   ui.js — интерфейс «Дарго»
+   ui.js — интерфейс «Дарго» (общий для index.html и collections.html)
    1. Утилиты и форматирование цен
-   2. Рендер контента из data.js (тексты, меню, шаги, маркиза, карточки, FAQ)
-   3. Прелоадер (лента → раскрытие страницы → событие «dargo:ready»)
-   4. Кастомный курсор
-   5. Магнитные кнопки
-   6. Tilt-эффект карточек
-   7. Шапка (прячется/появляется) и мобильное меню
+   2. Рендер контента из data.js (тексты, меню, шаги, маркиза, подборки, FAQ)
+   3. Появление страницы: прелоадер (первый визит) или шторка (повторный/переход)
+   4. Переходы между страницами: «свет из коробки» заливает экран
+   5. Коробка на главной: наведение и клик (связь с scene.js)
+   6. Кастомный курсор
+   7. Магнитные кнопки
+   8. Tilt-эффект карточек
+   9. Шапка (прячется/появляется) и мобильное меню
+   10. Счётчик FPS (добавьте ?fps к адресу: index.html?fps)
 
-   Событие window «dargo:ready» — сигнал «прелоадер ушёл, можно анимировать».
+   Событие window «dargo:ready» — «страница открылась, можно анимировать».
    Его слушают scene.js и scroll.js.
    ========================================================================== */
 (function () {
@@ -17,6 +20,7 @@
   var D = window.DARGO || {};
   var doc = document;
   var root = doc.documentElement;
+  var page = root.getAttribute('data-page') || 'home';
   var hasGsap = !!window.gsap;
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -54,9 +58,13 @@
   function rich(str) {
     return escapeHtml(tpl(str)).replace(/\*(.+?)\*/g, '<em class="accent">$1</em>');
   }
+  function plain(str) { return tpl(str).replace(/\*/g, ''); }
 
   function $(sel, ctx) { return (ctx || doc).querySelector(sel); }
   function $$(sel, ctx) { return Array.prototype.slice.call((ctx || doc).querySelectorAll(sel)); }
+
+  function scene() { return window.DargoScene; }
+  function lenis() { return window.DargoScroll && window.DargoScroll.lenis; }
 
   // Делимся утилитами с другими скриптами
   window.DargoUI = { formatPrice: formatPrice, tpl: tpl, rich: rich };
@@ -65,27 +73,30 @@
      2. Рендер контента из data.js
      ------------------------------------------------------------------------ */
 
-  // Маленькая SVG-звёздочка-разделитель для маркизы
-  var STAR_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2l5 12 13 1-10 8 3 13-11-7-11 7 3-13L2 15l13-1z"/></svg>';
+  var SPARK_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 0c1.5 11 7.5 17 20 20-12.5 3-18.5 9-20 20-1.5-11-7.5-17-20-20 12.5-3 18.5-9 20-20z"/></svg>';
+  var ARROW_SVG = '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  // SVG-иллюстрации для демо-карточек (вместо картинок)
-  function giftArt(tone) {
-    var c = { coral: ['#FFF4E4', '#D9406B'], apricot: ['#FF6B4A', '#FFF4E4'], berry: ['#FFF4E4', '#FFB84D'] }[tone] || ['#FFF4E4', '#D9406B'];
-    return '<svg viewBox="0 0 200 160" aria-hidden="true">' +
-      '<ellipse cx="100" cy="150" rx="62" ry="7" fill="rgba(58,36,24,.18)"/>' +
-      '<rect x="46" y="66" width="108" height="80" rx="14" fill="' + c[0] + '"/>' +
-      '<rect x="38" y="50" width="124" height="28" rx="10" fill="' + c[0] + '" opacity=".9"/>' +
-      '<rect x="92" y="50" width="16" height="96" fill="' + c[1] + '"/>' +
-      '<path d="M100 50c-14-32-52-22-30 0zM100 50c14-32 52-22 30 0z" fill="' + c[1] + '"/>' +
-      '<circle cx="100" cy="50" r="7" fill="' + c[1] + '"/>' +
-      '</svg>';
+  // Ссылка из меню с учётом страницы: на подборках якоря ведут на главную
+  function navHref(href) {
+    if (page !== 'home' && href.charAt(0) === '#') return 'index.html' + href;
+    if (page === 'collections' && href === 'collections.html') return '#top';
+    return href;
+  }
+
+  function renderLines(el, lines) {
+    if (!el || !lines) return;
+    el.innerHTML = lines.map(function (line) { return '<span class="line">' + rich(line) + '</span>'; }).join('');
   }
 
   function render() {
-    // Тексты по data-text
+    // Тексты по data-text и подписи для скринридеров по data-aria
     $$('[data-text]').forEach(function (el) {
       var v = get(D, el.getAttribute('data-text'));
       if (v != null && typeof v !== 'object') el.innerHTML = rich(v);
+    });
+    $$('[data-aria]').forEach(function (el) {
+      var v = get(D, el.getAttribute('data-aria'));
+      if (v != null) el.setAttribute('aria-label', plain(v));
     });
 
     // Цены по data-price
@@ -97,17 +108,15 @@
     // Меню (в шапке и в подвале)
     $$('[data-nav]').forEach(function (ul) {
       ul.innerHTML = (D.nav || []).map(function (item) {
-        return '<li><a href="' + escapeHtml(item.href) + '">' + escapeHtml(item.label) + '</a></li>';
+        var current = page === 'collections' && item.href === 'collections.html';
+        return '<li><a href="' + escapeHtml(navHref(item.href)) + '"' + (current ? ' aria-current="page"' : '') + '>' +
+          escapeHtml(item.label) + '</a></li>';
       }).join('');
     });
 
-    // Заголовок hero: каждая строка — отдельная линия
-    var title = $('#hero-title');
-    if (title && D.hero && D.hero.title) {
-      title.innerHTML = D.hero.title.map(function (line) {
-        return '<span class="line">' + rich(line) + '</span>';
-      }).join('');
-    }
+    // Заголовки по строкам
+    renderLines($('#hero-title'), D.hero && D.hero.title);
+    renderLines($('#c-title'), D.collections && D.collections.title);
 
     // Чипсы под кнопками
     var chips = $('[data-hero-chips]');
@@ -138,27 +147,61 @@
       }).join('');
     }
 
-    // Маркиза: одна группа элементов (scroll.js сам продублирует её для бесшовности)
+    // Маркиза: одна группа (scroll.js продублирует её для бесшовности)
     $$('[data-marquee]').forEach(function (track, idx) {
       var items = (D.marquee || []).slice();
-      if (idx % 2) items.reverse(); // во второй ленте — обратный порядок
+      if (idx % 2) items.reverse();
       track.innerHTML = '<div class="marquee__group">' + items.map(function (t) {
-        return '<span class="marquee__item">' + escapeHtml(t) + STAR_SVG + '</span>';
+        return '<span class="marquee__item">' + escapeHtml(t) + SPARK_SVG + '</span>';
       }).join('') + '</div>';
     });
 
-    // Демо-карточки каталога
-    var catalog = $('[data-catalog]');
-    var cards = get(D, 'sections.catalog.cards');
-    if (catalog && cards) {
-      catalog.innerHTML = cards.map(function (c) {
-        return '<li class="card card--' + escapeHtml(c.tone || 'coral') + '" data-tilt data-cursor="' + escapeHtml(get(D, 'ui.cursorOpen') || 'Открыть') + '">' +
-          '<div class="card__art">' + giftArt(c.tone) + '</div>' +
-          '<h3 class="card__title"><a href="#catalog">' + rich(c.title) + '</a></h3>' +
-          '<p class="card__meta">' + rich(c.meta) + '</p>' +
-          '<span class="card__price">' + rich(c.price) + '</span>' +
+    var C = D.collections || {};
+    var items = C.items || [];
+
+    // Превью подборок на главной
+    var teasers = $('[data-teasers]');
+    if (teasers) {
+      teasers.innerHTML = items.map(function (it) {
+        return '<li class="teaser" data-tilt="6">' +
+          '<a class="teaser__link" href="collections.html#' + escapeHtml(it.id) + '" data-cursor="' + escapeHtml(get(D, 'ui.cursorOpen') || 'Открыть') + '">' +
+            '<span class="teaser__media"><img src="' + escapeHtml(it.image) + '" alt="' + escapeHtml(it.alt || '') + '" loading="lazy" decoding="async" width="480" height="480"></span>' +
+            '<span class="teaser__num">' + escapeHtml(it.num) + '</span>' +
+            '<span class="teaser__title">' + rich(it.short || it.title) + '</span>' +
+          '</a>' +
         '</li>';
       }).join('');
+    }
+
+    // Оглавление на странице подборок
+    var index = $('[data-c-index]');
+    if (index) {
+      index.innerHTML = items.map(function (it) {
+        return '<li><a href="#' + escapeHtml(it.id) + '"><span>' + escapeHtml(it.num) + '</span>' + rich(it.title) + '</a></li>';
+      }).join('');
+    }
+
+    // Галерея подборок
+    var gallery = $('[data-gallery]');
+    if (gallery) {
+      gallery.innerHTML = items.map(function (it) {
+        return '<li class="coll" id="' + escapeHtml(it.id) + '" data-coll>' +
+          '<div class="coll__media"><img class="coll__img" src="' + escapeHtml(it.image) + '" alt="' + escapeHtml(it.alt || '') + '" decoding="async" width="480" height="480"></div>' +
+          '<div class="coll__body">' +
+            '<span class="coll__num" aria-hidden="true">' + escapeHtml(it.num) + '</span>' +
+            '<h2 class="coll__title">' + rich(it.title) + '</h2>' +
+            '<p class="coll__text">' + rich(it.text) + '</p>' +
+            '<dl class="coll__facts">' +
+              '<div><dt>' + rich(C.forWhoLabel || 'Для кого') + '</dt><dd>' + rich(it.forWho) + '</dd></div>' +
+              '<div><dt>' + rich(C.whyLabel || 'Чем интересно') + '</dt><dd>' + rich(it.why) + '</dd></div>' +
+            '</dl>' +
+            (it.tags ? '<ul class="coll__tags">' + it.tags.map(function (t) { return '<li>' + rich(t) + '</li>'; }).join('') + '</ul>' : '') +
+            '<a class="btn btn--dark coll__cta" href="index.html#quiz" data-magnetic="0.3"><span class="btn__label">' + rich(C.cta || 'Собрать такой подарок') + '</span><span class="btn__icon" aria-hidden="true">' + ARROW_SVG + '</span></a>' +
+          '</div>' +
+        '</li>';
+      }).join('');
+      var total = $('[data-gallery-total]');
+      if (total) total.textContent = String(items.length).padStart(2, '0');
     }
 
     // FAQ
@@ -169,55 +212,88 @@
       }).join('');
     }
 
-    // Год в подвале
     $$('[data-year]').forEach(function (el) { el.textContent = new Date().getFullYear(); });
   }
 
   /* ------------------------------------------------------------------------
-     3. Прелоадер
+     3. Появление страницы
+        • первый визит на главную — прелоадер с лентой;
+        • повторный визит / переход со страницы на страницу — шторка «из света».
      ------------------------------------------------------------------------ */
-  function initPreloader() {
-    var el = $('#preloader');
-    var finished = false;
+  var finished = false;
+  function ready() {
+    if (finished) return;
+    finished = true;
+    window.DARGO_READY = true;
+    doc.body.classList.remove('is-loading');
+    try { sessionStorage.setItem('dargo-visited', '1'); } catch (e) {}
+    window.dispatchEvent(new CustomEvent('dargo:ready'));
+  }
 
-    function ready() {
-      if (finished) return;
-      finished = true;
-      window.DARGO_READY = true;
-      doc.body.classList.remove('is-loading');
-      window.dispatchEvent(new CustomEvent('dargo:ready'));
+  var tEl = $('.transition');
+  var tFill = tEl && $('.transition__fill', tEl);
+  var tWord = tEl && $('.transition__word', tEl);
+
+  function initEntrance() {
+    var pre = $('#preloader');
+    var arriving = root.classList.contains('is-arriving');
+
+    if (arriving || !pre) {
+      if (pre) pre.parentNode.removeChild(pre);
+      arrive();
+    } else {
+      preloader(pre);
     }
+  }
 
-    if (!el || !hasGsap) {
-      if (el) el.parentNode.removeChild(el);
+  // Шторка открывается снизу вверх
+  function arrive() {
+    if (!tEl || !hasGsap || reduced) {
+      root.classList.remove('is-arriving');
       ready();
       return;
     }
+    tEl.classList.add('is-active');
+    var tl = gsap.timeline({
+      onComplete: function () {
+        root.classList.remove('is-arriving');
+        tEl.classList.remove('is-active');
+        gsap.set([tFill, tWord], { clearProps: 'all' });
+      }
+    });
+    tl.fromTo(tWord, { opacity: 1, y: 0 }, { opacity: 0, y: -20, duration: 0.45, ease: 'power2.in' }, 0.15)
+      .fromTo(tFill, { clipPath: 'inset(0% 0% 0% 0%)' }, { clipPath: 'inset(0% 0% 100% 0%)', duration: 1.1, ease: 'power4.inOut' }, 0.3)
+      .add(ready, 0.7);
+  }
 
+  function preloader(el) {
+    if (!hasGsap) {
+      el.parentNode.removeChild(el);
+      ready();
+      return;
+    }
+    doc.body.classList.add('is-loading');
     var countEl = $('#preloaderCount');
     var counter = { v: 0 };
     var paths = $$('.pl-draw', el);
 
-    // Готовим «рисование» линий через stroke-dashoffset
     paths.forEach(function (p) {
       var len = p.getTotalLength();
       p.style.strokeDasharray = len;
       p.style.strokeDashoffset = len;
     });
 
-    var intro = gsap.timeline();
-    intro
-      .from('.preloader__text, .preloader__count', { y: 20, opacity: 0, duration: .6, ease: 'power3.out', stagger: .08 })
+    gsap.timeline()
+      .from('.preloader__text, .preloader__count', { y: 20, opacity: 0, duration: 0.6, ease: 'power3.out', stagger: 0.08 })
       .to(paths[0], { strokeDashoffset: 0, duration: 1.2, ease: 'power2.inOut' }, 0)
-      .to(paths.slice(1), { strokeDashoffset: 0, duration: .8, ease: 'power3.out', stagger: .1 }, .55)
-      .to('.pl-knot', { scale: 1, duration: .6, ease: 'back.out(3)' }, 1.1);
+      .to(paths.slice(1), { strokeDashoffset: 0, duration: 0.8, ease: 'power3.out', stagger: 0.1 }, 0.55)
+      .to('.pl-knot', { scale: 1, duration: 0.6, ease: 'back.out(3)' }, 1.1);
 
     var countTween = gsap.to(counter, {
       v: 90, duration: 1.6, ease: 'power2.out',
       onUpdate: function () { countEl.textContent = Math.round(counter.v); }
     });
 
-    // Ждём: минимальное время показа + загрузку страницы + шрифты
     var minTime = new Promise(function (r) { setTimeout(r, reduced ? 150 : 1650); });
     var loaded = new Promise(function (r) {
       if (doc.readyState === 'complete') r();
@@ -231,30 +307,111 @@
       exited = true;
       countTween.kill();
       gsap.to(counter, {
-        v: 100, duration: .35, ease: 'power1.out',
+        v: 100, duration: 0.35, ease: 'power1.out',
         onUpdate: function () { countEl.textContent = Math.round(counter.v); }
       });
-
-      var out = gsap.timeline({
-        delay: .3,
-        onComplete: function () { if (el.parentNode) el.parentNode.removeChild(el); }
-      });
-      out
-        .to('.preloader__inner', { y: -40, opacity: 0, duration: .55, ease: 'power3.in' })
+      gsap.timeline({ delay: 0.3, onComplete: function () { if (el.parentNode) el.parentNode.removeChild(el); } })
+        .to('.preloader__inner', { y: -40, opacity: 0, duration: 0.55, ease: 'power3.in' })
         .to('.preloader__layer--main', { clipPath: 'inset(0% 0% 100% 0%)', duration: 1.05, ease: 'power4.inOut' }, '-=.15')
-        .to('.preloader__layer--berry', { clipPath: 'inset(0% 0% 100% 0%)', duration: 1.05, ease: 'power4.inOut' }, '-=.9')
+        .to('.preloader__layer--under', { clipPath: 'inset(0% 0% 100% 0%)', duration: 1.05, ease: 'power4.inOut' }, '-=.9')
         .add(ready, '-=.75');
     }
 
     Promise.all([minTime, loaded, fonts]).then(exit);
-    setTimeout(exit, 6000); // страховка: никогда не держим прелоадер дольше 6 с
+    setTimeout(exit, 6000); // страховка
   }
 
   /* ------------------------------------------------------------------------
-     4. Кастомный курсор
-     • Растёт на ссылках и кнопках (.is-hover)
-     • На элементах с data-cursor="Текст" показывает подпись (.is-label)
-     • Над 3D-подарком подпись «Открыть» (событие dargo:gifthover из scene.js)
+     4. Переходы между страницами
+        Любая ссылка на другую .html-страницу сайта уходит через шторку:
+        круг тёплого света раскрывается из точки клика (или из коробки).
+     ------------------------------------------------------------------------ */
+  var leaving = false;
+
+  function go(href, opts) {
+    opts = opts || {};
+    if (leaving) return;
+    leaving = true;
+    try { sessionStorage.setItem('dargo-visited', '1'); } catch (e) {}
+    if (!tEl || !hasGsap || reduced) { window.location.href = href; return; }
+
+    var w = window.innerWidth, h = window.innerHeight;
+    var x = opts.x != null ? opts.x : w / 2;
+    var y = opts.y != null ? opts.y : h / 2;
+    var r = Math.ceil(Math.hypot(Math.max(x, w - x), Math.max(y, h - y))) + 20;
+    var delay = opts.delay || 0;
+
+    var l = lenis();
+    if (l) l.stop();
+    tEl.classList.add('is-active');
+    tFill.style.setProperty('--tx', x + 'px');
+    tFill.style.setProperty('--ty', y + 'px');
+
+    gsap.fromTo(tFill,
+      { clipPath: 'circle(0px at ' + x + 'px ' + y + 'px)' },
+      { clipPath: 'circle(' + r + 'px at ' + x + 'px ' + y + 'px)', duration: 1.05, ease: 'power3.inOut', delay: delay,
+        onComplete: function () { window.location.href = href; } });
+    gsap.fromTo(tWord, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power3.out', delay: delay + 0.55 });
+  }
+
+  function initTransitions() {
+    doc.addEventListener('click', function (e) {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var a = e.target.closest && e.target.closest('a[href]');
+      if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+      var href = a.getAttribute('href');
+      if (!href || href.charAt(0) === '#' || /^[a-z]+:/i.test(href)) return; // якоря и внешние ссылки — не наши
+      if (!/\.html(#.*)?$/.test(href)) return;
+      e.preventDefault();
+
+      // Клик по 3D-коробке: сначала коробка открывается, камера «влетает» внутрь
+      if (a.hasAttribute('data-box-hit') && scene()) {
+        var delay = scene().open();
+        var pt = scene().screenPoint() || { x: e.clientX, y: e.clientY };
+        go(href, { x: pt.x, y: pt.y, delay: delay });
+        return;
+      }
+      var rect = a.getBoundingClientRect();
+      go(href, {
+        x: e.clientX || rect.left + rect.width / 2,
+        y: e.clientY || rect.top + rect.height / 2
+      });
+    });
+
+    // Вернулись кнопкой «Назад» (страница восстановлена из кэша) — убираем шторку
+    window.addEventListener('pageshow', function (e) {
+      if (!e.persisted) return;
+      leaving = false;
+      root.classList.remove('is-arriving');
+      if (tEl) {
+        tEl.classList.remove('is-active');
+        if (hasGsap) gsap.set([tFill, tWord], { clearProps: 'all' });
+      }
+      var l = lenis();
+      if (l) l.start();
+      if (scene() && scene().reset) scene().reset();
+      ready();
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     5. Коробка на главной: невидимая ссылка [data-box-hit] поверх 3D
+     ------------------------------------------------------------------------ */
+  function initBox() {
+    var hit = $('[data-box-hit]');
+    if (!hit) return;
+    function on() { if (scene()) scene().setHover(true); }
+    function off() { if (scene()) scene().setHover(false); }
+    hit.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') on(); });
+    hit.addEventListener('pointerleave', off);
+    hit.addEventListener('focus', on);
+    hit.addEventListener('blur', off);
+  }
+
+  /* ------------------------------------------------------------------------
+     6. Кастомный курсор
+     • растёт на ссылках и кнопках (.is-hover)
+     • на элементах с data-cursor="Текст" показывает подпись (.is-label)
      ------------------------------------------------------------------------ */
   function initCursor() {
     var cursor = $('.cursor');
@@ -266,13 +423,10 @@
     var label = $('.cursor__label', cursor);
     var defaultLabel = get(D, 'ui.cursorOpen') || 'Открыть';
 
-    var ringX = gsap.quickTo(ring, 'x', { duration: .55, ease: 'power3.out' });
-    var ringY = gsap.quickTo(ring, 'y', { duration: .55, ease: 'power3.out' });
-    var dotX = gsap.quickTo(dot, 'x', { duration: .12, ease: 'power2.out' });
-    var dotY = gsap.quickTo(dot, 'y', { duration: .12, ease: 'power2.out' });
-
-    var overTarget = null; // элемент под курсором
-    var overGift = false;  // курсор над 3D-подарком
+    var ringX = gsap.quickTo(ring, 'x', { duration: 0.55, ease: 'power3.out' });
+    var ringY = gsap.quickTo(ring, 'y', { duration: 0.55, ease: 'power3.out' });
+    var dotX = gsap.quickTo(dot, 'x', { duration: 0.12, ease: 'power2.out' });
+    var dotY = gsap.quickTo(dot, 'y', { duration: 0.12, ease: 'power2.out' });
 
     window.addEventListener('pointermove', function (e) {
       if (e.pointerType !== 'mouse') return;
@@ -285,33 +439,20 @@
     window.addEventListener('pointerdown', function () { cursor.classList.add('is-down'); });
     window.addEventListener('pointerup', function () { cursor.classList.remove('is-down'); });
 
-    function update() {
-      var t = overTarget;
+    doc.addEventListener('pointerover', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-cursor], a, button, summary, label, [role="button"]') : null;
       cursor.classList.remove('is-hover', 'is-label');
       if (t && t.hasAttribute('data-cursor')) {
         label.textContent = t.getAttribute('data-cursor') || defaultLabel;
         cursor.classList.add('is-label');
       } else if (t) {
         cursor.classList.add('is-hover');
-      } else if (overGift) {
-        label.textContent = defaultLabel;
-        cursor.classList.add('is-label');
       }
-    }
-
-    doc.addEventListener('pointerover', function (e) {
-      overTarget = e.target.closest ? e.target.closest('[data-cursor], a, button, summary, label, [role="button"]') : null;
-      update();
-    });
-
-    window.addEventListener('dargo:gifthover', function (e) {
-      overGift = !!e.detail;
-      update();
     });
   }
 
   /* ------------------------------------------------------------------------
-     5. Магнитные кнопки: [data-magnetic] или [data-magnetic="0.4"] (сила)
+     7. Магнитные кнопки: [data-magnetic] или [data-magnetic="0.4"] (сила)
      ------------------------------------------------------------------------ */
   function initMagnetic() {
     if (!finePointer || !hasGsap || reduced) return;
@@ -320,7 +461,7 @@
       var strength = parseFloat(el.getAttribute('data-magnetic')) || 0.35;
       var inner = $('.btn__label', el);
       var icon = $('.btn__icon', el);
-      var opts = { duration: .8, ease: 'power3.out' };
+      var opts = { duration: 0.8, ease: 'power3.out' };
       var x = gsap.quickTo(el, 'x', opts), y = gsap.quickTo(el, 'y', opts);
       var ix = inner && gsap.quickTo(inner, 'x', opts), iy = inner && gsap.quickTo(inner, 'y', opts);
       var cx = icon && gsap.quickTo(icon, 'x', opts), cy = icon && gsap.quickTo(icon, 'y', opts);
@@ -330,8 +471,8 @@
         var dx = e.clientX - (r.left + r.width / 2);
         var dy = e.clientY - (r.top + r.height / 2);
         x(dx * strength); y(dy * strength);
-        if (ix) { ix(dx * strength * .35); iy(dy * strength * .35); }
-        if (cx) { cx(dx * strength * .6); cy(dy * strength * .6); }
+        if (ix) { ix(dx * strength * 0.35); iy(dy * strength * 0.35); }
+        if (cx) { cx(dx * strength * 0.6); cy(dy * strength * 0.6); }
       });
       el.addEventListener('pointerleave', function () {
         x(0); y(0);
@@ -342,35 +483,33 @@
   }
 
   /* ------------------------------------------------------------------------
-     6. Tilt-эффект: [data-tilt]. CSS-переменные --mx/--my двигают блик.
+     8. Tilt-эффект: [data-tilt] или [data-tilt="6"] (градусы).
+        CSS-переменные --mx/--my двигают блик.
      ------------------------------------------------------------------------ */
   function initTilt() {
     if (!finePointer || !hasGsap || reduced) return;
 
     $$('[data-tilt]').forEach(function (el) {
       gsap.set(el, { transformPerspective: 900 });
-      var rx = gsap.quickTo(el, 'rotationX', { duration: .9, ease: 'power3.out' });
-      var ry = gsap.quickTo(el, 'rotationY', { duration: .9, ease: 'power3.out' });
-      var sc = gsap.quickTo(el, 'scale', { duration: .9, ease: 'power3.out' });
-      var max = parseFloat(el.getAttribute('data-tilt')) || 10;
+      var rx = gsap.quickTo(el, 'rotationX', { duration: 0.9, ease: 'power3.out' });
+      var ry = gsap.quickTo(el, 'rotationY', { duration: 0.9, ease: 'power3.out' });
+      var max = parseFloat(el.getAttribute('data-tilt')) || 8;
 
       el.addEventListener('pointermove', function (e) {
         var r = el.getBoundingClientRect();
         var px = (e.clientX - r.left) / r.width;
         var py = (e.clientY - r.top) / r.height;
-        ry((px - .5) * max * 2);
-        rx(-(py - .5) * max * 2);
-        sc(1.02);
+        ry((px - 0.5) * max * 2);
+        rx(-(py - 0.5) * max * 2);
         el.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
         el.style.setProperty('--my', (py * 100).toFixed(1) + '%');
       });
-      el.addEventListener('pointerleave', function () { rx(0); ry(0); sc(1); });
+      el.addEventListener('pointerleave', function () { rx(0); ry(0); });
     });
   }
 
   /* ------------------------------------------------------------------------
-     7. Шапка: прячется при скролле вниз, появляется при скролле вверх.
-        Мобильное меню: бургер, Esc, закрытие по клику на пункт.
+     9. Шапка и мобильное меню
      ------------------------------------------------------------------------ */
   var menuOpen = false;
 
@@ -396,7 +535,6 @@
       if (!ticking) { ticking = true; requestAnimationFrame(update); }
     }, { passive: true });
 
-    // Если фокус с клавиатуры попал в шапку — показываем её
     header.addEventListener('focusin', function () { header.classList.remove('is-hidden'); });
     update();
   }
@@ -413,33 +551,52 @@
       header.classList.toggle('is-menu-open', open);
       burger.setAttribute('aria-expanded', String(open));
       if (srLabel) srLabel.textContent = open ? 'Закрыть меню' : 'Открыть меню';
-      var lenis = window.DargoScroll && window.DargoScroll.lenis;
-      if (lenis) { open ? lenis.stop() : lenis.start(); }
+      var l = lenis();
+      if (l) { if (open) l.stop(); else l.start(); }
       doc.body.style.overflow = open ? 'hidden' : '';
       if (open) header.classList.remove('is-hidden');
     }
 
     burger.addEventListener('click', function () { setOpen(!menuOpen); });
-    nav.addEventListener('click', function (e) {
-      if (e.target.closest('a')) setOpen(false);
-    });
+    nav.addEventListener('click', function (e) { if (e.target.closest('a')) setOpen(false); });
     doc.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && menuOpen) { setOpen(false); burger.focus(); }
     });
-    // При переходе на десктопную ширину закрываем меню
-    window.matchMedia('(min-width: 900px)').addEventListener('change', function (mq) {
-      if (mq.matches && menuOpen) setOpen(false);
-    });
+    var mq = window.matchMedia('(min-width: 900px)');
+    var onChange = function (m) { if (m.matches && menuOpen) setOpen(false); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
   }
 
   /* ------------------------------------------------------------------------
-     Запуск. Рендер — сразу (скрипт стоит в конце <body>, DOM уже готов).
+     10. Счётчик FPS для проверки плавности: откройте index.html?fps
+     ------------------------------------------------------------------------ */
+  function initFps() {
+    if (!/[?&]fps\b/.test(window.location.search)) return;
+    var el = doc.createElement('div');
+    el.className = 'fps';
+    doc.body.appendChild(el);
+    var frames = 0, last = performance.now();
+    (function loop(now) {
+      frames++;
+      if (now - last >= 500) {
+        el.textContent = Math.round(frames * 1000 / (now - last)) + ' FPS';
+        frames = 0; last = now;
+      }
+      requestAnimationFrame(loop);
+    })(last);
+  }
+
+  /* ------------------------------------------------------------------------
+     Запуск (скрипт стоит в конце <body>, DOM уже готов)
      ------------------------------------------------------------------------ */
   render();
-  initPreloader();
+  initEntrance();
+  initTransitions();
+  initBox();
   initCursor();
   initMagnetic();
   initTilt();
   initHeader();
   initMenu();
+  initFps();
 })();

@@ -1,19 +1,28 @@
 /* ==========================================================================
-   scene.js — 3D-сцена «Дарго» (three.js r152, глобальный THREE)
+   scene.js — 3D-сцена «Дарго»: люксовая коробка (three.js r152, глобальный THREE)
 
    Всё строится кодом, без моделей и HDR:
-   • коробка и крышка: ExtrudeGeometry скруглённого прямоугольника с фаской;
-   • ленты: U-образные профили, «обнимающие» коробку и крышку;
-   • пышный бант: 15 петель-лент (собственная геометрия ленты) + узелок + хвостики;
-   • конфетти: InstancedMesh (один draw call), отдельный «залп» конфетти;
-   • фигурки вокруг: звёзды, сердечки, шарики;
-   • мягкое окружение для бликов: PMREM из процедурной «студии».
+   • корпус и крышка: ExtrudeGeometry скруглённого прямоугольника с фаской;
+   • атласная лента на крышке + плоский бант + хвостики с V-вырезом;
+     ВСЕ части ленты склеены в ОДНУ геометрию (один вызов отрисовки);
+   • золотое тиснение «ДАРГО» на передней стенке (canvas-текстура + металл);
+   • внутри: бумага тишью, открытка и тёплое свечение;
+   • золотая пыль в свете (Points, один вызов отрисовки).
+
+   Оптимизация (было ~60 вызовов отрисовки, стало ~9):
+   • нет теней в реальном времени — мягкая тень «нарисована» текстурами;
+   • только MeshStandardMaterial, без дорогих physical-эффектов;
+   • pixelRatio ≤ 1.75 и автоматическое снижение, если FPS проседает;
+   • рендер на паузе, когда вкладка скрыта или сцену закрыл контент.
 
    Наружу: window.DargoScene
-     .params        — числа, которые анимирует scroll.js (spin, lidOpen, ribbonMix…)
-     .setStep(i,d)  — сообщение «начался шаг i» (d — направление скролла)
-     .burst(power)  — залп конфетти из коробки
-     .setActive(b)  — включить/выключить рендер (когда сцена закрыта контентом)
+     .params            — числа, которые анимирует scroll.js (spin, lidOpen, boxMix…)
+     .setStep(i, dir)   — «начался шаг i» (лёгкий толчок вращения)
+     .setHover(bool)    — курсор над коробкой (крышка приподнимается, свет изнутри)
+     .open()            — открыть коробку и «влететь» в неё (переход на подборки)
+     .screenPoint()     — координаты коробки на экране (для шторки перехода)
+     .reset()           — сбросить состояние (возврат кнопкой «Назад»)
+     .setActive(bool)   — включить/выключить рендер
    ========================================================================== */
 (function () {
   'use strict';
@@ -26,27 +35,31 @@
 
   // Параметры, которые анимирует scroll.js. Сцена плавно догоняет их каждый кадр.
   var params = {
-    intro: 0,      // 0→1 появление подарка после прелоадера
+    intro: 0,      // 0→1 появление коробки после прелоадера
     heroSpin: 0,   // поворот при уходе с первого экрана
     spin: 0,       // поворот по шагам «Как это работает» (радианы)
     tiltX: 0,      // наклон вперёд/назад
-    ribbonMix: 0,  // 0…N-1 — положение в палитре цветов ленты
+    boxMix: 0,     // положение в палитре цветов коробки (0…N-1)
+    ribbonMix: 0,  // положение в палитре цветов ленты (0…N-1)
     lidOpen: 0,    // 0 закрыто … 1 открыто
-    glow: 0,       // свечение внутри коробки
-    lift: 0,       // подъём подарка («улетает к получателю»)
+    glow: 0,       // свечение внутри
+    card: 0,       // 0 открытка внутри … 1 открытка поднялась
+    lift: 0,       // подъём коробки («поехала к получателю»)
     scale: 1,      // дополнительный масштаб
-    offsetX: 0,    // смещение в долях видимой ширины
-    offsetY: 0     // смещение в долях видимой высоты
+    zoom: 0        // 0…1 камера «влетает» в коробку (переход на подборки)
   };
 
-  // Публичный API (заглушка на случай отсутствия WebGL)
+  // Публичный API (заглушка на случай, если WebGL недоступен)
   var api = window.DargoScene = {
     ready: false,
     params: params,
     setStep: noop,
-    burst: noop,
     setActive: noop,
-    refresh: noop
+    setHover: noop,
+    refresh: noop,
+    reset: noop,
+    open: function () { return 0; },
+    screenPoint: function () { return null; }
   };
 
   function fail() { document.documentElement.classList.add('no-webgl'); }
@@ -63,27 +76,20 @@
   var THREE = window.THREE;
 
   /* ------------------------------------------------------------------------
-     Настройки качества: на телефоне меньше частиц и теней
+     Качество: на телефоне и в режиме 'low' — проще
      ------------------------------------------------------------------------ */
   var isMobile = window.matchMedia('(max-width: 767px), (pointer: coarse)').matches;
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var quality = SC.quality || 'auto';
+  var low = quality === 'low';
+  var deviceDpr = window.devicePixelRatio || 1;
 
   var Q = {
-    dpr: Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2),
-    confetti: isMobile ? 55 : 170,
-    shapes: isMobile ? 8 : 16,
-    burst: isMobile ? 70 : 150,
-    shadow: isMobile ? 1024 : 2048,
-    segs: isMobile ? 40 : 72  // сегменты лент банта
-  };
-  if (reduced) Q.confetti = Math.round(Q.confetti * 0.4);
-
-  var COLORS = {
-    box: SC.boxColor || '#FF6B4A',
-    pattern: SC.boxPattern || '#FFF4E4',
-    ribbons: SC.ribbonPalette || ['#FFB84D', '#FFF4E4', '#D9406B'],
-    confetti: SC.confetti || ['#FF6B4A', '#FFB84D', '#D9406B', '#FFF4E4', '#FFD59A'],
-    cocoa: '#3A2418'
+    dpr: Math.min(deviceDpr, low ? 1 : quality === 'high' ? 2 : (isMobile ? 1.5 : 1.75)),
+    dust: (SC.dust === false || reduced || low) ? 0 : (isMobile ? 16 : 40),
+    segs: (isMobile || low) ? 36 : 64,     // сегменты лент банта
+    tex: (isMobile || low) ? 256 : 512,    // размер процедурных текстур
+    aa: !isMobile && !low
   };
 
   /* ------------------------------------------------------------------------
@@ -93,8 +99,9 @@
   try {
     renderer = new THREE.WebGLRenderer({
       canvas: canvas,
-      antialias: Q.dpr < 2,   // при dpr 2 сглаживание почти не нужно, экономим
+      antialias: Q.aa,
       alpha: true,
+      stencil: false,
       powerPreference: 'high-performance'
     });
   } catch (e) { fail(); return; }
@@ -102,108 +109,109 @@
   renderer.setPixelRatio(Q.dpr);
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  // Без ACES: он «выбеливает» коралл. Яркость регулируется светом ниже.
-  renderer.toneMapping = THREE.NoToneMapping;
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.NoToneMapping; // цвета как в макете, без «выбеливания»
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(30, 1, 0.1, 60);
-  camera.position.set(0, 1.5, 12);
-  camera.lookAt(0, 0, 0);
+  var camera = new THREE.PerspectiveCamera(28, 1, 0.1, 60);
+  var CAM = new THREE.Vector3(0, 1.7, 12.6);   // базовое положение камеры
+  var LOOK = new THREE.Vector3(0, 0, 0);
+  camera.position.copy(CAM);
+  camera.lookAt(LOOK);
 
-  // Тёплая «студия» для отражений (вместо HDR-файла)
+  // Тёплая «студия» для отражений на ленте и золоте (вместо HDR-файла)
   scene.environment = buildEnvironment();
 
   /* ------------------------------------------------------------------------
-     Свет
+     Свет: мягкий, тёплый, без теней (тени «нарисованы» текстурами)
      ------------------------------------------------------------------------ */
-  scene.add(new THREE.HemisphereLight(0xfff3e4, 0xffb79a, 0.55));
+  scene.add(new THREE.HemisphereLight(0xfff2e2, 0x6e5446, 0.8));
 
-  var rim = new THREE.DirectionalLight(0xffc9a8, 0.7);
+  var key = new THREE.DirectionalLight(0xfff1e0, 1.25);
+  key.position.set(4, 6, 6);
+  scene.add(key);
+
+  var rim = new THREE.DirectionalLight(0xffd6a8, 0.9);
   rim.position.set(-6, 3, -5);
   scene.add(rim);
+
+  var fill = new THREE.DirectionalLight(0xffe9d6, 0.35);
+  fill.position.set(-5, 1, 6);
+  scene.add(fill);
 
   /* ------------------------------------------------------------------------
      Иерархия:
      stage (позиция/масштаб под раскладку экрана)
-       ├ keyLight, ground
-       ├ giftFloat (парение, наклон за курсором)
-       │   └ giftSpin (вращение)
-       │       └ gift (коробка, крышка, бант)
-       ├ burst (залп конфетти)
-       └ shapes (звёзды, сердечки, шарики)
+       ├ blob (мягкая тень), dust (золотая пыль)
+       └ giftFloat (парение, наклон за курсором)
+           └ giftSpin (вращение)
+               └ gift (корпус, тиснение, начинка, крышка с лентой)
      ------------------------------------------------------------------------ */
   var stage = new THREE.Group();
-  scene.add(stage);
-
-  // Основной свет с мягкими тенями — живёт в stage, чтобы тень всегда «держала» подарок
-  var key = new THREE.DirectionalLight(0xfff6ec, 1.05);
-  key.position.set(3, 7, 5);
-  key.castShadow = true;
-  key.shadow.mapSize.set(Q.shadow, Q.shadow);
-  var sc = key.shadow.camera;
-  sc.left = -3.2; sc.right = 3.2; sc.top = 3.2; sc.bottom = -3.2; sc.near = 1; sc.far = 20;
-  key.shadow.bias = -0.0004;
-  key.shadow.normalBias = 0.025;
-  stage.add(key);
-  stage.add(key.target);
-
   var giftFloat = new THREE.Group();
   var giftSpin = new THREE.Group();
   var gift = new THREE.Group();
+  scene.add(stage);
   stage.add(giftFloat);
   giftFloat.add(giftSpin);
   giftSpin.add(gift);
 
   /* ------------------------------------------------------------------------
-     Размеры подарка
+     Размеры (в условных единицах)
      ------------------------------------------------------------------------ */
   var G = {
-    W: 2.0,          // ширина = глубина коробки
-    H: 1.45,         // высота коробки
-    R: 0.2,          // скругление углов в плане
-    B: 0.06,         // фаска коробки
-    LW: 2.14,        // ширина крышки
-    LH: 0.42,        // высота крышки
-    LB: 0.07,        // фаска крышки
-    lidOverlap: 0.18,// насколько крышка надета на коробку
-    T: 0.028,        // толщина ленты
-    BW: 0.34         // ширина ленты
+    W: 2.5, D: 1.9, H: 1.0,  // корпус: ширина, глубина, высота
+    R: 0.08, B: 0.035,       // скругление углов и фаска корпуса
+    LW: 2.58, LD: 1.98,      // крышка чуть больше корпуса
+    LH: 0.4, LB: 0.04,       // высота и фаска крышки
+    overlap: 0.15,           // насколько крышка надета на корпус
+    T: 0.022,                // толщина ленты
+    BW: 0.24                 // ширина ленты
   };
-  var LID_Y = G.H - G.lidOverlap;          // низ крышки
-  var GIFT_TOP = LID_Y + G.LH;             // верх крышки
-  gift.position.y = -(GIFT_TOP + 0.55) / 2; // центрируем подарок вместе с бантом
+  var LID_Y = G.H - G.overlap;     // низ крышки
+  var LID_TOP = LID_Y + G.LH;      // верх крышки
+  gift.position.y = -(LID_TOP + 0.3) / 2;
 
   /* ------------------------------------------------------------------------
-     Материалы
+     Палитры и материалы
      ------------------------------------------------------------------------ */
-  var Mat = isMobile ? THREE.MeshStandardMaterial : THREE.MeshPhysicalMaterial;
+  var boxPalette = (SC.boxPalette || ['#3A2A22', '#55604F', '#6B4148', '#3A2A22']).map(function (c) { return new THREE.Color(c); });
+  var ribbonPalette = (SC.ribbonPalette || ['#CDAA74', '#E3D6C0', '#C99280', '#CDAA74']).map(function (c) { return new THREE.Color(c); });
 
-  var paperTex = makePaperTexture();
-  var boxMat = new Mat({
-    color: 0xffffff,
-    map: paperTex,
-    roughness: 0.55,
-    envMapIntensity: 0.7
+  var bodyMat = new THREE.MeshStandardMaterial({
+    color: boxPalette[0].clone(),
+    map: paperTexture(true),   // с «нарисованной» тенью от крышки и у дна
+    roughness: 0.82,
+    metalness: 0,
+    envMapIntensity: 0.55
   });
-  if (!isMobile) { boxMat.clearcoat = 0.35; boxMat.clearcoatRoughness = 0.4; }
-
-  var ribbonPalette = COLORS.ribbons.map(function (c) { return new THREE.Color(c); });
-  var ribbonMat = new Mat({
+  var lidMat = new THREE.MeshStandardMaterial({
+    color: boxPalette[0].clone(),
+    map: paperTexture(false),
+    roughness: 0.78,
+    metalness: 0,
+    envMapIntensity: 0.6
+  });
+  // Атлас: небольшой металлик + отражения студии дают мягкий блеск
+  var ribbonMat = new THREE.MeshStandardMaterial({
     color: ribbonPalette[0].clone(),
-    roughness: 0.32,
-    metalness: 0.05,
-    envMapIntensity: 1.0,
+    roughness: 0.36,
+    metalness: 0.22,
+    envMapIntensity: 0.8,
     side: THREE.DoubleSide
   });
-  if (!isMobile) {
-    // «Атлас»: sheen даёт мягкий тканевый блик
-    ribbonMat.sheen = 1;
-    ribbonMat.sheenRoughness = 0.35;
-    ribbonMat.sheenColor = new THREE.Color('#ffffff');
-    ribbonMat.clearcoat = 0.2;
-  }
+  // Золотое тиснение: металл, форма букв — из альфа-канала текстуры
+  var foilTex = textTexture(1024, 320, drawFoil);
+  var foilMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(SC.foil || '#D8B57A'),
+    map: foilTex,
+    metalness: 1,
+    roughness: 0.3,
+    envMapIntensity: 1.6,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2
+  });
 
   /* ------------------------------------------------------------------------
      Геометрия-помощники
@@ -224,16 +232,16 @@
     return path;
   }
 
-  // «Коробочное» тело: скруглённый в плане блок с фаской, низ на y=0, верх на y=h
-  function roundedBlock(w, h, r, bevel) {
-    var shape = roundedRect(new THREE.Shape(), w - bevel * 2, w - bevel * 2, Math.max(0.01, r - bevel));
+  // Блок w×d×h со скруглёнными в плане углами и фаской; низ на y=0
+  function roundedBlock(w, d, h, r, bevel) {
+    var shape = roundedRect(new THREE.Shape(), w - bevel * 2, d - bevel * 2, Math.max(0.01, r - bevel));
     var geo = new THREE.ExtrudeGeometry(shape, {
       depth: h - bevel * 2,
       bevelEnabled: true,
       bevelThickness: bevel,
       bevelSize: bevel,
-      bevelSegments: 5,
-      curveSegments: 10
+      bevelSegments: 3,
+      curveSegments: 6
     });
     geo.rotateX(-Math.PI / 2);   // выдавливание по Z → по Y
     geo.translate(0, bevel, 0);
@@ -260,18 +268,20 @@
     var geo = new THREE.ExtrudeGeometry(s, {
       depth: width,
       bevelEnabled: true,
-      bevelThickness: 0.008,
-      bevelSize: 0.008,
-      bevelSegments: 2,
-      curveSegments: 8
+      bevelThickness: 0.006,
+      bevelSize: 0.006,
+      bevelSegments: 1,
+      curveSegments: 6
     });
     geo.translate(0, 0, -width / 2);
     return geo;
   }
 
-  // Плоская лента вдоль кривой (для петель банта и хвостиков)
-  // getDir(u, point, tangent, out) задаёт направление ширины ленты
-  function ribbonStrip(curve, segs, width, getDir, taper, twist) {
+  /* Плоская лента вдоль кривой (петли банта, хвостики).
+     getDir(u, point, tangent, out) — направление ширины ленты;
+     taper(u) — сужение; twist(u) — перекрут; vcut — глубина V-выреза на конце. */
+  function ribbonStrip(curve, segs, width, getDir, taper, twist, vcut) {
+    var cols = vcut ? 3 : 2;
     var pos = [], uv = [], idx = [];
     var p = new THREE.Vector3(), t = new THREE.Vector3(), w = new THREE.Vector3();
     var q = new THREE.Quaternion();
@@ -282,13 +292,22 @@
       getDir(u, p, t, w);
       w.addScaledVector(t, -w.dot(t)).normalize(); // ширина всегда ⟂ касательной
       if (twist) { q.setFromAxisAngle(t, twist(u)); w.applyQuaternion(q); }
-      var hw = width * (taper ? taper(u) : 1) * 0.5;
-      pos.push(p.x + w.x * hw, p.y + w.y * hw, p.z + w.z * hw,
-               p.x - w.x * hw, p.y - w.y * hw, p.z - w.z * hw);
-      uv.push(u, 0, u, 1);
+      var hw = width * (taper ? taper(u) : 1);
+      for (var j = 0; j < cols; j++) {
+        var s = j / (cols - 1) - 0.5;           // −0.5…0.5 поперёк ленты
+        var back = (i === segs && vcut) ? vcut * (1 - Math.abs(s) * 2) : 0;
+        pos.push(
+          p.x + w.x * s * hw - t.x * back,
+          p.y + w.y * s * hw - t.y * back,
+          p.z + w.z * s * hw - t.z * back
+        );
+        uv.push(u, s + 0.5);
+      }
       if (i < segs) {
-        var a = i * 2;
-        idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        for (var k = 0; k < cols - 1; k++) {
+          var a = i * cols + k, b = a + cols;
+          idx.push(a, a + 1, b, a + 1, b + 1, b);
+        }
       }
     }
     var geo = new THREE.BufferGeometry();
@@ -299,356 +318,275 @@
     return geo;
   }
 
-  function mesh(geo, mat, cast, receive) {
-    var m = new THREE.Mesh(geo, mat);
-    m.castShadow = cast !== false;
-    m.receiveShadow = receive !== false;
-    return m;
+  // Склейка нескольких геометрий в одну (меньше вызовов отрисовки = выше FPS)
+  function mergeGeometries(list) {
+    var pos = [], nor = [], uv = [];
+    list.forEach(function (g) {
+      var ng = g.index ? g.toNonIndexed() : g;
+      if (!ng.attributes.normal) ng.computeVertexNormals();
+      var pa = ng.attributes.position.array, na = ng.attributes.normal.array;
+      var ua = ng.attributes.uv ? ng.attributes.uv.array : null;
+      for (var i = 0; i < pa.length; i++) { pos.push(pa[i]); nor.push(na[i]); }
+      var n = pa.length / 3;
+      for (var j = 0; j < n; j++) { uv.push(ua ? ua[j * 2] : 0, ua ? ua[j * 2 + 1] : 0); }
+    });
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    return out;
   }
 
+  // Копия геометрии с преобразованием: масштаб → наклон (Euler) → поворот вокруг Y → сдвиг
+  var _o = new THREE.Object3D(), _holder = new THREE.Object3D();
+  _holder.add(_o);
+  function transformed(geo, yaw, euler, scale, pos) {
+    _holder.position.copy(pos || new THREE.Vector3());
+    _holder.rotation.set(0, yaw || 0, 0);
+    _o.rotation.copy(euler || new THREE.Euler());
+    _o.scale.setScalar(scale || 1);
+    _holder.updateMatrixWorld(true);
+    return geo.clone().applyMatrix4(_o.matrixWorld);
+  }
+
+  var seed = 11;
+  function rand() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+
   /* ------------------------------------------------------------------------
-     Коробка
+     Корпус и тиснение
      ------------------------------------------------------------------------ */
-  gift.add(mesh(roundedBlock(G.W, G.H, G.R, G.B), boxMat));
+  var body = new THREE.Mesh(roundedBlock(G.W, G.D, G.H, G.R, G.B), bodyMat);
+  gift.add(body);
 
-  // Две ленты на коробке (крест-накрест), открыты сверху — под крышкой их не видно
-  var bodyRibbonA = mesh(uRibbon(G.W, G.H, G.T, G.B, G.BW), ribbonMat);
-  var bodyRibbonB = mesh(uRibbon(G.W, G.H, G.T, G.B, G.BW), ribbonMat);
-  bodyRibbonB.rotation.y = Math.PI / 2;
-  gift.add(bodyRibbonA, bodyRibbonB);
+  var foil = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.36), foilMat);
+  foil.position.set(0, LID_Y * 0.48, G.D / 2 + 0.004);
+  gift.add(foil);
 
-  // Мятая бумага тишью внутри (видна, когда крышка открыта)
+  /* ------------------------------------------------------------------------
+     Начинка: бумага тишью, открытка, тёплый свет (видны при открытой крышке)
+     ------------------------------------------------------------------------ */
   var tissue = (function () {
-    var geo = new THREE.PlaneGeometry(G.W - 0.28, G.W - 0.28, 22, 22);
+    var geo = new THREE.PlaneGeometry(G.W - 0.22, G.D - 0.22, 20, 16);
     geo.rotateX(-Math.PI / 2);
     var pa = geo.attributes.position;
     for (var i = 0; i < pa.count; i++) {
       var x = pa.getX(i), z = pa.getZ(i);
-      var r2 = (x * x + z * z) / ((G.W / 2) * (G.W / 2));
-      var y = 0.06 * Math.sin(x * 7.3 + z * 2.1) * Math.cos(z * 6.1 - x * 1.7) +
-              0.025 * Math.sin(x * 19 + z * 13) + 0.16 * Math.max(0, 1 - r2);
-      pa.setY(i, y);
+      var r2 = (x * x) / 1.6 + (z * z) / 0.9;
+      // Корпус — сплошной блок, поэтому бумага лежит ПОВЕРХ его верхней грани:
+      // у краёв ровно, к центру — мягкие складки и «горка»
+      var edge = Math.min(1, Math.max(0, 1 - r2) * 2.2);
+      var y = edge * (0.03 * Math.sin(x * 5.2 + z * 2.1) * Math.cos(z * 4.3 - x * 1.7) +
+              0.006 * Math.sin(x * 13 + z * 9)) + 0.09 * Math.max(0, 1 - r2);
+      pa.setY(i, Math.max(0, y));
     }
     geo.computeVertexNormals();
-    var m = mesh(geo, new THREE.MeshStandardMaterial({ color: '#FFF6EA', roughness: 0.95, flatShading: true }), false, true);
-    m.position.y = G.H - 0.02;
+    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#A88F6E', roughness: 1, envMapIntensity: 0.3 }));
+    m.position.y = G.H + 0.008;
     m.visible = false;
     return m;
   })();
   gift.add(tissue);
 
-  // Тёплое свечение изнутри: спрайт + точечный свет
+  var cardTex = textTexture(512, 330, drawCard);
+  var card = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.95, 0.61),
+    new THREE.MeshStandardMaterial({ map: cardTex, roughness: 0.85, side: THREE.DoubleSide })
+  );
+  card.rotation.x = -0.22;
+  card.position.set(0, G.H - 0.42, 0.18);
+  card.visible = false;
+  gift.add(card);
+
   var glowSprite = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: radialTexture('rgba(255,214,140,1)', 'rgba(255,184,77,0)'),
+    map: radialTexture('rgba(255,226,170,1)', 'rgba(255,214,150,0)'),
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     opacity: 0
   }));
-  glowSprite.position.y = G.H + 0.55;
-  glowSprite.scale.set(3.2, 3.2, 1);
+  glowSprite.position.y = G.H + 0.45;
   gift.add(glowSprite);
 
-  var glowLight = new THREE.PointLight(0xffc066, 0, 5, 1.5);
-  glowLight.position.y = G.H + 0.5;
+  var glowLight = new THREE.PointLight(0xffd08a, 0, 5, 1.5);
+  glowLight.position.y = G.H + 0.45;
   gift.add(glowLight);
 
   /* ------------------------------------------------------------------------
      Крышка: вращается вокруг заднего края (lidPivot)
      ------------------------------------------------------------------------ */
   var lidPivot = new THREE.Group();
-  lidPivot.position.set(0, LID_Y, -G.LW / 2);
+  lidPivot.position.set(0, LID_Y, -G.LD / 2);
   gift.add(lidPivot);
 
   var lid = new THREE.Group();
-  lid.position.z = G.LW / 2;
+  lid.position.z = G.LD / 2;
   lidPivot.add(lid);
 
-  lid.add(mesh(roundedBlock(G.LW, G.LH, G.R + 0.03, G.LB), boxMat));
+  var lidMesh = new THREE.Mesh(roundedBlock(G.LW, G.LD, G.LH, G.R + 0.02, G.LB), lidMat);
+  lid.add(lidMesh);
 
-  // Ленты на крышке: перевёрнутый U (верх + бока)
-  [0, Math.PI / 2].forEach(function (rot) {
-    var geo = uRibbon(G.LW, G.LH, G.T, G.LB, G.BW);
-    geo.rotateZ(Math.PI);
-    geo.translate(0, G.LH, 0);
-    var m = mesh(geo, ribbonMat);
-    m.rotation.y = rot;
-    lid.add(m);
-  });
+  // Мягкая «тень» от банта на крышке (плоскость с радиальным градиентом)
+  var bowShadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.9, 1.3),
+    new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      alphaMap: radialTexture('rgba(255,255,255,1)', 'rgba(0,0,0,1)', true),
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false
+    })
+  );
+  bowShadow.rotation.x = -Math.PI / 2;
+  bowShadow.position.y = G.LH + 0.004;
+  lid.add(bowShadow);
 
   /* ------------------------------------------------------------------------
-     Пышный бант: кольца петель + узелок + хвостики
+     Лента + бант: всё склеивается в одну геометрию
      ------------------------------------------------------------------------ */
-  var bow = new THREE.Group();
-  bow.position.y = G.LH + G.T;
-  lid.add(bow);
+  var ribbonParts = [];
 
-  // Петля-«лепесток» в плоскости XY, ширина ленты — по Z
+  // Две ленты крест-накрест на крышке (перевёрнутая буква U: верх + бока)
+  var bandX = uRibbon(G.LW, G.LH, G.T, G.LB, G.BW);
+  bandX.rotateZ(Math.PI);
+  bandX.translate(0, G.LH, 0);
+  ribbonParts.push(bandX);
+
+  var bandZ = uRibbon(G.LD, G.LH, G.T, G.LB, G.BW);
+  bandZ.rotateZ(Math.PI);
+  bandZ.translate(0, G.LH, 0);
+  bandZ.rotateY(Math.PI / 2);
+  ribbonParts.push(bandZ);
+
+  var BOW_Y = G.LH + G.T;
+
+  // Петля банта: «лепесток» в плоскости XY, ширина ленты — по Z
   var petalCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.22, 0.27, 0),
-    new THREE.Vector3(0.58, 0.45, 0),
-    new THREE.Vector3(0.9, 0.38, 0),
-    new THREE.Vector3(1.0, 0.13, 0),
-    new THREE.Vector3(0.78, -0.03, 0),
-    new THREE.Vector3(0.36, -0.03, 0)
+    new THREE.Vector3(0.2, 0.2, 0),
+    new THREE.Vector3(0.55, 0.31, 0),
+    new THREE.Vector3(0.86, 0.23, 0),
+    new THREE.Vector3(0.93, 0.05, 0),
+    new THREE.Vector3(0.7, -0.03, 0),
+    new THREE.Vector3(0.3, -0.02, 0)
   ], true, 'centripetal');
 
   var petalGeo = ribbonStrip(
-    petalCurve, Q.segs, 0.3,
+    petalCurve, Q.segs, G.BW * 1.05,
     function (u, p, t, out) { out.set(0, 0, 1); },
-    function (u) { return 0.45 + 0.55 * Math.sin(Math.PI * u); },   // сужение у узелка
-    function (u) { return 0.35 * Math.sin(Math.PI * 2 * u); }        // лёгкий перекрут
+    function (u) { return 0.5 + 0.5 * Math.sin(Math.PI * u); },   // сужение у узелка
+    function (u) { return 0.22 * Math.sin(Math.PI * 2 * u); }      // лёгкий перекрут
   );
 
-  // Кольца петель: [кол-во, масштаб, угол подъёма, смещение по кругу]
-  var rings = [
-    [7, 0.84, 0.16, 0],
-    [6, 0.74, 0.6, Math.PI / 6],
-    [4, 0.6, 1.0, Math.PI / 4],
-    [3, 0.46, 1.35, Math.PI / 3]
-  ];
-  var seed = 7;
-  function rand() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
-
-  rings.forEach(function (ring) {
-    for (var i = 0; i < ring[0]; i++) {
-      var holder = new THREE.Group();
-      holder.rotation.y = ring[3] + (i / ring[0]) * Math.PI * 2 + (rand() - 0.5) * 0.25;
-      var petal = mesh(petalGeo, ribbonMat);
-      petal.scale.setScalar(ring[1] * (0.92 + rand() * 0.16));
-      // Порядок: сперва «перекат» вдоль петли (X), затем подъём (Z)
-      petal.rotation.set((rand() - 0.5) * 0.9, 0, ring[2] + (rand() - 0.5) * 0.15, 'ZYX');
-      holder.add(petal);
-      bow.add(holder);
-    }
+  // Классический двойной бант: [поворот вокруг Y, масштаб, подъём, перекат]
+  [
+    [0, 0.8, 0.2, 0.2],
+    [Math.PI, 0.8, 0.2, -0.2],
+    [0.3, 0.56, 0.62, 0.4],
+    [Math.PI + 0.3, 0.56, 0.62, -0.4]
+  ].forEach(function (l) {
+    ribbonParts.push(transformed(petalGeo, l[0], new THREE.Euler(l[3], 0, l[2], 'ZYX'), l[1], new THREE.Vector3(0, BOW_Y, 0)));
   });
 
-  var knot = mesh(new THREE.SphereGeometry(0.17, 24, 16), ribbonMat);
-  knot.scale.set(1, 0.72, 1);
-  knot.position.y = 0.06;
-  bow.add(knot);
+  // Узелок
+  var knot = roundedBlock(0.32, 0.28, 0.16, 0.07, 0.035);
+  knot.translate(0, BOW_Y - 0.04, 0);
+  ribbonParts.push(knot);
 
-  // Хвостики: лежат на крышке и свисают через край
-  [0.55, Math.PI - 0.8].forEach(function (a, n) {
+  // Хвостики: лежат на крышке и свисают через передний край, конец с V-вырезом
+  [Math.PI / 2 - 0.62, Math.PI / 2 + 0.66].forEach(function (a, n) {
     var dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-    var side = new THREE.Vector3(-dir.z, 0, dir.x); // горизонталь ⟂ направлению
-    var edge = (G.LW / 2) / Math.max(Math.abs(dir.x), Math.abs(dir.z));
-    function pt(r, y, s) { return dir.clone().multiplyScalar(r).add(new THREE.Vector3(0, y, 0)).addScaledVector(side, s); }
+    var side = new THREE.Vector3(-dir.z, 0, dir.x);
+    var edge = Math.min((G.LW / 2) / Math.abs(dir.x), (G.LD / 2) / Math.abs(dir.z));
     var w = n ? -1 : 1;
+    function pt(r, y, s) {
+      return dir.clone().multiplyScalar(r).add(new THREE.Vector3(0, BOW_Y + y, 0)).addScaledVector(side, s);
+    }
     var curve = new THREE.CatmullRomCurve3([
-      pt(0.06, 0.03, 0),
-      pt(0.4, 0.05, 0.04 * w),
-      pt(edge * 0.72, 0.03, -0.03 * w),
-      pt(edge + 0.02, -0.03, 0),
-      pt(edge + 0.05, -0.2, 0.03 * w),
-      pt(edge + 0.06, -0.38, 0)
+      pt(0.06, 0.01, 0),
+      pt(0.36, 0.02, 0.03 * w),
+      pt(edge * 0.72, 0.012, -0.02 * w),
+      pt(edge + 0.012, -0.03, 0),
+      pt(edge + 0.03, -0.17, 0.02 * w),
+      pt(edge + 0.035, -0.3, 0)
     ]);
-    var geo = ribbonStrip(curve, Q.segs, 0.25,
+    ribbonParts.push(ribbonStrip(curve, Q.segs, G.BW * 0.95,
       function (u, p, t, out) { out.copy(side); },
-      function (u) { return 0.85 + 0.25 * u; },
-      function (u) { return 0.25 * Math.sin(u * Math.PI * 1.5) * w; }
-    );
-    bow.add(mesh(geo, ribbonMat));
+      function (u) { return 0.9 + 0.15 * u; },
+      function (u) { return 0.18 * Math.sin(u * Math.PI * 1.5) * w; },
+      0.07
+    ));
   });
+
+  var lidRibbon = new THREE.Mesh(mergeGeometries(ribbonParts), ribbonMat);
+  lid.add(lidRibbon);
+  ribbonParts.forEach(function (g) { g.dispose(); });
+  petalGeo.dispose();
+
+  // Габариты коробки в покое (для невидимой зоны наведения на странице)
+  gift.updateMatrixWorld(true);
+  var restBox = new THREE.Box3().setFromObject(body).union(new THREE.Box3().setFromObject(lidMesh)).union(new THREE.Box3().setFromObject(lidRibbon));
 
   /* ------------------------------------------------------------------------
-     «Пол»: мягкая размытая тень-пятно под подарком.
-     (Тени от света падают только на сам подарок: бант на крышку, лента на коробку.)
+     Мягкая тень под коробкой (вместо теневых карт — почти бесплатно)
      ------------------------------------------------------------------------ */
-  var GROUND_Y = gift.position.y - 0.42;
-
+  var GROUND_Y = gift.position.y - 0.38;
   var blob = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.6, 3.6),
+    new THREE.PlaneGeometry(4.6, 3.4),
     new THREE.MeshBasicMaterial({
-      map: radialTexture('rgba(110,45,20,0.5)', 'rgba(110,45,20,0)'),
+      map: radialTexture('rgba(60,36,24,0.55)', 'rgba(60,36,24,0)'),
       transparent: true,
       depthWrite: false
     })
   );
   blob.rotation.x = -Math.PI / 2;
-  blob.position.y = GROUND_Y + 0.005;
+  blob.position.y = GROUND_Y;
   stage.add(blob);
 
   /* ------------------------------------------------------------------------
-     Фигурки вокруг: звёзды, сердечки, шарики
+     Золотая пыль в свете (один вызов отрисовки)
      ------------------------------------------------------------------------ */
-  var shapeGeos = (function () {
-    var star = new THREE.Shape();
-    for (var i = 0; i < 10; i++) {
-      var ang = (i / 10) * Math.PI * 2 + Math.PI / 2;
-      var rad = i % 2 ? 0.09 : 0.21;
-      if (i === 0) star.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-      else star.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+  var dust = null, dustData = [];
+  if (Q.dust) {
+    var dustPos = new Float32Array(Q.dust * 3);
+    var dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+      size: 0.055,
+      map: radialTexture('rgba(255,240,210,1)', 'rgba(255,230,190,0)'),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.8,
+      sizeAttenuation: true
+    }));
+    dust.frustumCulled = false;
+    for (var di = 0; di < Q.dust; di++) {
+      dustData.push({
+        x: (rand() - 0.5) * 5.5, y: -1.2 + rand() * 3.8, z: -1.6 + rand() * 3.2,
+        speed: 0.05 + rand() * 0.12, phase: rand() * Math.PI * 2, sway: 0.1 + rand() * 0.2
+      });
     }
-    star.closePath();
-    var starGeo = new THREE.ExtrudeGeometry(star, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.035, bevelSegments: 3, curveSegments: 4 });
-    starGeo.center();
-
-    var h = new THREE.Shape();
-    h.moveTo(5, 5);
-    h.bezierCurveTo(5, 5, 4, 0, 0, 0);
-    h.bezierCurveTo(-6, 0, -6, 7, -6, 7);
-    h.bezierCurveTo(-6, 11, -3, 15.4, 5, 19);
-    h.bezierCurveTo(12, 15.4, 16, 11, 16, 7);
-    h.bezierCurveTo(16, 7, 16, 0, 10, 0);
-    h.bezierCurveTo(7, 0, 5, 5, 5, 5);
-    var heartGeo = new THREE.ExtrudeGeometry(h, { depth: 3, bevelEnabled: true, bevelThickness: 2, bevelSize: 1.8, bevelSegments: 4, curveSegments: 12 });
-    heartGeo.center();
-    heartGeo.scale(0.019, 0.019, 0.019);
-    heartGeo.rotateZ(Math.PI); // остриём вниз
-
-    var ballGeo = new THREE.SphereGeometry(0.14, 24, 16);
-    return [starGeo, heartGeo, ballGeo];
-  })();
-
-  var shapeMats = ['#FFB84D', '#D9406B', '#FF6B4A', '#FFF4E4'].map(function (c) {
-    var m = new Mat({ color: c, roughness: 0.3, metalness: 0.05, envMapIntensity: 1.1 });
-    if (!isMobile) { m.clearcoat = 1; m.clearcoatRoughness = 0.15; }
-    return m;
-  });
-
-  var shapes = [];
-  var shapesGroup = new THREE.Group();
-  stage.add(shapesGroup);
-  for (var si = 0; si < Q.shapes; si++) {
-    var kind = si % 3;
-    var m = new THREE.Mesh(shapeGeos[kind], shapeMats[(si + kind) % shapeMats.length]);
-    var s = 0.75 + rand() * 0.7;
-    m.scale.setScalar(s);
-    m.rotation.set(rand() * 6, rand() * 6, rand() * 6);
-    shapesGroup.add(m);
-    shapes.push({
-      mesh: m,
-      angle: (si / Q.shapes) * Math.PI * 2 + rand() * 0.4,
-      radius: 2.0 + rand() * 1.1,
-      y: -1.2 + rand() * 2.9,
-      speed: (0.04 + rand() * 0.05) * (rand() > 0.5 ? 1 : -1),
-      bob: 0.1 + rand() * 0.15,
-      phase: rand() * Math.PI * 2,
-      rot: new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(1.2)
-    });
+    stage.add(dust);
   }
 
   /* ------------------------------------------------------------------------
-     Конфетти: медленно падает по всему экрану (InstancedMesh)
-     ------------------------------------------------------------------------ */
-  var confettiMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.1, side: THREE.DoubleSide, envMapIntensity: 0.8 });
-  var confettiGeo = new THREE.PlaneGeometry(0.07, 0.12);
-  var confetti = new THREE.InstancedMesh(confettiGeo, confettiMat, Q.confetti);
-  confetti.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  confetti.frustumCulled = false;
-  scene.add(confetti);
-
-  var confettiColors = COLORS.confetti.map(function (c) { return new THREE.Color(c); });
-  var conf = [];
-  var bounds = { x: 7, y: 4.5 };
-  for (var ci = 0; ci < Q.confetti; ci++) {
-    conf.push({
-      p: new THREE.Vector3((rand() - 0.5) * 14, (rand() - 0.5) * 9, -5 + rand() * 6.5),
-      r: new THREE.Euler(rand() * 6, rand() * 6, rand() * 6),
-      vr: new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(3),
-      fall: 0.2 + rand() * 0.35,
-      sway: 0.2 + rand() * 0.4,
-      phase: rand() * Math.PI * 2,
-      s: 0.7 + rand() * 0.7
-    });
-    confetti.setColorAt(ci, confettiColors[ci % confettiColors.length]);
-  }
-  confetti.instanceColor.needsUpdate = true;
-
-  /* ------------------------------------------------------------------------
-     Залп конфетти из коробки
-     ------------------------------------------------------------------------ */
-  var burstMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.08, 0.13), confettiMat, Q.burst);
-  burstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  burstMesh.frustumCulled = false;
-  burstMesh.visible = false;
-  stage.add(burstMesh);
-  var bursts = [];
-  for (var bi = 0; bi < Q.burst; bi++) {
-    bursts.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), vr: new THREE.Vector3(), life: 0, max: 0 });
-    burstMesh.setColorAt(bi, confettiColors[bi % confettiColors.length]);
-  }
-  burstMesh.instanceColor.needsUpdate = true;
-  var burstAlive = 0;
-
-  function burst(power) {
-    power = power == null ? 1 : power;
-    var count = Math.round(Q.burst * Math.min(1, power));
-    var top = giftFloat.position.y + gift.position.y + G.H + 0.2;
-    for (var i = 0; i < count; i++) {
-      var b = bursts[i];
-      var ang = rand() * Math.PI * 2;
-      var spread = 0.25 + rand() * 0.75;
-      var speed = (3.2 + rand() * 3.4) * (0.7 + power * 0.3);
-      b.p.set((rand() - 0.5) * 0.8, top, (rand() - 0.5) * 0.8);
-      b.v.set(Math.cos(ang) * spread * speed * 0.55, speed, Math.sin(ang) * spread * speed * 0.55);
-      b.r.set(rand() * 6, rand() * 6, rand() * 6);
-      b.vr.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(14);
-      b.max = 1.8 + rand() * 1.2;
-      b.life = 0;
-    }
-    burstAlive = Math.max(burstAlive, count);
-    burstMesh.visible = true;
-  }
-
-  /* ------------------------------------------------------------------------
-     Взаимодействие: курсор, гироскоп, тап, клик по подарку
+     Взаимодействие: курсор, гироскоп, тап. Наведение/клик по коробке
+     приходят из ui.js через невидимую ссылку [data-box-hit] поверх коробки.
      ------------------------------------------------------------------------ */
   var pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+  var hover = 0, hoverTarget = 0;
   var spinVel = 0, spinExtra = 0;
-  var pop = { v: 0 };      // «подпрыгнуть и приоткрыть крышку» по клику
-  var hovering = false;
-  var raycaster = new THREE.Raycaster();
-  var ndc = new THREE.Vector2();
-  var giftCenter = new THREE.Vector3();
-  var giftSphere = new THREE.Sphere();
+  var opening = false;
   var tapTimer = 0;
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-
-  function hitGift(clientX, clientY) {
-    ndc.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
-    raycaster.setFromCamera(ndc, camera);
-    giftSpin.getWorldPosition(giftCenter);
-    giftSphere.set(giftCenter, 1.45 * stage.scale.x);
-    return raycaster.ray.intersectsSphere(giftSphere);
-  }
-
-  function isInteractive(el) {
-    return el && el.closest && el.closest('a, button, input, select, textarea, label, summary, [data-no-gift]');
-  }
 
   window.addEventListener('pointermove', function (e) {
     if (e.pointerType !== 'mouse') return;
     pointer.tx = (e.clientX / window.innerWidth) * 2 - 1;
     pointer.ty = -((e.clientY / window.innerHeight) * 2 - 1);
-    if (!active) return;
-    var h = !isInteractive(e.target) && hitGift(e.clientX, e.clientY);
-    if (h !== hovering) {
-      hovering = h;
-      window.dispatchEvent(new CustomEvent('dargo:gifthover', { detail: h }));
-    }
   }, { passive: true });
 
-  // Клик/тап по подарку: подпрыгивает, крутится, приоткрывает крышку и бросает конфетти
-  window.addEventListener('click', function (e) {
-    if (!active || isInteractive(e.target)) return;
-    if (hitGift(e.clientX, e.clientY)) popGift();
-  });
-
-  function popGift() {
-    spinVel += reduced ? 2 : 9;
-    if (!window.gsap || pop.busy) return;
-    pop.busy = true;
-    gsap.timeline({ onComplete: function () { pop.busy = false; } })
-      .to(pop, { v: 1, duration: 0.55, ease: 'back.out(2)' })
-      .add(function () { if (!reduced) burst(0.55); }, 0.15)
-      .to(pop, { v: 0, duration: 0.9, ease: 'power3.inOut' }, '+=0.5');
-  }
-
-  // Тап на телефоне: подарок наклоняется к точке касания и потом возвращается
+  // Тап на телефоне: коробка наклоняется к точке касания и возвращается
   window.addEventListener('pointerdown', function (e) {
     if (e.pointerType === 'mouse') return;
     requestGyro();
@@ -659,7 +597,7 @@
     tapTimer = setTimeout(function () { pointer.tx = 0; pointer.ty = 0; }, 1400);
   }, { passive: true });
 
-  // Гироскоп (на iOS нужен запрос разрешения по жесту пользователя)
+  // Гироскоп (на iOS разрешение запрашивается по первому касанию)
   var gyroOn = false, gyroAsked = false;
   function onOrient(e) {
     if (e.gamma == null || e.beta == null) return;
@@ -681,9 +619,11 @@
   }
 
   /* ------------------------------------------------------------------------
-     Раскладка под экран: где стоит подарок и какого он размера
+     Раскладка под экран
      ------------------------------------------------------------------------ */
   var view = { w: 1, h: 1, baseX: 0, baseY: 0, baseS: 1 };
+  var hitEl = document.querySelector('[data-box-hit]');
+  var hitFrame = 0;
 
   function resize() {
     var w = window.innerWidth, h = window.innerHeight;
@@ -691,25 +631,50 @@
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
 
-    var dist = camera.position.length();
+    var dist = CAM.length();
     view.h = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * dist;
     view.w = view.h * camera.aspect;
 
     if (camera.aspect < 0.9) {
-      // Портрет (телефон): подарок сверху по центру, текст под ним
+      // Портрет (телефон): коробка сверху по центру, текст под ней
       view.baseX = 0;
       view.baseY = view.h * 0.2;
-      view.baseS = Math.min(0.95, view.w / 3.9, view.h / 8.5);
+      view.baseS = Math.min(0.95, (view.w * 0.84) / 3.1, view.h / 6.4);
     } else {
-      // Ландшафт: подарок справа
-      view.baseX = view.w * 0.23;
-      view.baseY = -0.05;
-      view.baseS = Math.min(1.25, view.h / 5.2, view.w / 9.5);
+      // Ландшафт: коробка справа
+      view.baseX = view.w * 0.245;
+      view.baseY = 0;
+      view.baseS = Math.min(1.3, (view.w * 0.36) / 3.1, (view.h * 0.5) / 1.7);
     }
+    hitFrame = 0;
+    if (!running) { update(0); render(); }
+  }
 
-    bounds.x = view.w / 2 + 1.5;
-    bounds.y = view.h / 2 + 1;
-    render();
+  /* ------------------------------------------------------------------------
+     Невидимая зона наведения: ставим ссылку [data-box-hit] ровно над коробкой
+     ------------------------------------------------------------------------ */
+  var corner = new THREE.Vector3();
+
+  function positionHit() {
+    if (!hitEl) return;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var w = window.innerWidth, h = window.innerHeight;
+    var b = restBox;
+    giftSpin.updateMatrixWorld(true);
+    for (var i = 0; i < 8; i++) {
+      corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z);
+      corner.applyMatrix4(giftSpin.matrixWorld).project(camera);
+      var sx = (corner.x + 1) / 2 * w, sy = (1 - corner.y) / 2 * h;
+      if (sx < minX) minX = sx;
+      if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy;
+      if (sy > maxY) maxY = sy;
+    }
+    var pad = (maxX - minX) * 0.04;
+    hitEl.style.left = (minX - pad).toFixed(1) + 'px';
+    hitEl.style.top = (minY - pad).toFixed(1) + 'px';
+    hitEl.style.width = (maxX - minX + pad * 2).toFixed(1) + 'px';
+    hitEl.style.height = (maxY - minY + pad * 2).toFixed(1) + 'px';
   }
 
   /* ------------------------------------------------------------------------
@@ -720,13 +685,15 @@
   var running = false;
   var active = true;
   var rafId = 0;
-  var dummy = new THREE.Object3D();
   var smooth = {};
   for (var k in params) smooth[k] = params[k];
   var tmpColor = new THREE.Color();
+  var boxTop = new THREE.Vector3();
+  var camTarget = new THREE.Vector3();
+  var lookTarget = new THREE.Vector3();
 
-  // Контроль FPS: если тормозит — понижаем pixelRatio
-  var perf = { frames: 0, acc: 0, dpr: Q.dpr };
+  // Контроль FPS: если тормозит — снижаем pixelRatio, затем выключаем пыль
+  var perf = { frames: 0, acc: 0, dpr: Q.dpr, strikes: 0 };
 
   function tick() {
     rafId = requestAnimationFrame(tick);
@@ -736,132 +703,127 @@
     render();
 
     perf.frames++; perf.acc += dt;
-    if (perf.acc > 2) {
+    if (perf.acc > 1.5) {
       var fps = perf.frames / perf.acc;
-      if (fps < 42 && perf.dpr > 1) {
-        perf.dpr = Math.max(1, perf.dpr - 0.5);
-        renderer.setPixelRatio(perf.dpr);
+      if (fps < 48 && quality !== 'high') {
+        perf.strikes++;
+        if (perf.dpr > 1) {
+          perf.dpr = Math.max(1, perf.dpr - 0.25);
+          renderer.setPixelRatio(perf.dpr);
+        } else if (dust && perf.strikes > 3) {
+          dust.visible = false;
+        }
       }
       perf.frames = 0; perf.acc = 0;
     }
   }
 
+  function mixPalette(pal, m, out) {
+    var n = pal.length - 1;
+    m = clamp(m, 0, n);
+    var i0 = Math.floor(m), i1 = Math.min(n, i0 + 1);
+    return out.copy(pal[i0]).lerp(pal[i1], m - i0);
+  }
+
   function update(dt) {
-    var kPointer = 1 - Math.exp(-dt * 3.2);
+    var kPointer = 1 - Math.exp(-dt * 3);
     var kParam = 1 - Math.exp(-dt * 7);
-    var motion = reduced ? 0.25 : 1;
+    var kHover = 1 - Math.exp(-dt * 5);
+    var motion = reduced ? 0.2 : 1;
 
     pointer.x += (pointer.tx - pointer.x) * kPointer;
     pointer.y += (pointer.ty - pointer.y) * kPointer;
+    hover += (hoverTarget - hover) * kHover;
 
-    // Мягко догоняем значения из скролла (scrub уже сглажен, это «довесок» инерции)
+    // Мягко догоняем значения из скролла (scrub уже сглажен — это «довесок» инерции)
     for (var key in params) smooth[key] += (params[key] - smooth[key]) * kParam;
     var S = smooth;
+    var intro = params.intro;
+    var z = params.zoom;           // без сглаживания: им управляет gsap
+    var calm = 1 - z;              // во время «влёта» гасим покачивания
 
     // Раскладка
-    stage.position.x = view.baseX + S.offsetX * view.w;
-    stage.position.y = view.baseY + S.offsetY * view.h;
-    stage.scale.setScalar(view.baseS * S.scale);
+    stage.position.set(view.baseX, view.baseY, 0);
+    stage.scale.setScalar(view.baseS * S.scale * (1 + hover * 0.035));
 
-    // Появление: подарок «выпрыгивает» с вращением
-    var intro = params.intro;
-    giftSpin.scale.setScalar(Math.max(0.0001, intro));
+    // Появление: коробка поднимается и разворачивается
+    giftSpin.scale.setScalar(0.55 + intro * 0.45);
+    giftSpin.visible = intro > 0.01;
 
-    // Парение + подъём + наклон за курсором
-    var floatY = Math.sin(time * 1.1) * 0.12 * motion;
-    giftFloat.position.y = floatY + S.lift * 1.3 + pop.v * 0.35;
-    giftFloat.rotation.x = -pointer.y * 0.22 + S.tiltX + Math.sin(time * 0.8) * 0.03 * motion;
-    giftFloat.rotation.z = -pointer.x * 0.1 + Math.sin(time * 0.6) * 0.035 * motion;
+    // Парение, подъём, наклон за курсором
+    giftFloat.position.y = Math.sin(time * 0.9) * 0.07 * motion * calm + S.lift * 1.1 + hover * 0.06 - (1 - intro) * 0.9;
+    giftFloat.rotation.x = (-pointer.y * 0.16 + S.tiltX) * calm + Math.sin(time * 0.7) * 0.02 * motion;
+    giftFloat.rotation.z = -pointer.x * 0.06 * calm + Math.sin(time * 0.5) * 0.02 * motion;
 
-    // Вращение: базовый ракурс 3/4 + курсор + скролл + инерция от клика
+    // Вращение: ракурс 3/4 + курсор + скролл + инерция; при «влёте» — лицом к камере
     spinVel *= Math.exp(-dt * 2.4);
     spinExtra += spinVel * dt;
-    giftSpin.rotation.y = -0.55 + pointer.x * 0.5 + S.heroSpin + S.spin + spinExtra +
-      (1 - intro) * -2.4 + Math.sin(time * 0.35) * 0.08 * motion;
+    var yaw = -0.5 + pointer.x * 0.35 + S.heroSpin + S.spin + spinExtra +
+      (1 - intro) * -1.4 + Math.sin(time * 0.3) * 0.06 * motion + hover * 0.22;
+    giftSpin.rotation.y = yaw * calm - 0.12 * z;
 
-    // Крышка
-    var open = Math.max(S.lidOpen, pop.v * 0.45);
-    lidPivot.rotation.x = -open * 1.9;
-    lidPivot.position.y = LID_Y + open * 0.28;
-    tissue.visible = open > 0.02;
+    // Крышка: наведение приподнимает её, скролл/клик открывает
+    var open = S.lidOpen;
+    lidPivot.rotation.x = -(open * 1.75 + hover * 0.14 * (1 - open));
+    lidPivot.position.y = LID_Y + open * 0.22 + hover * 0.05;
+    tissue.visible = open > 0.015 || hover > 0.05;
 
-    // Свечение изнутри
-    var glow = Math.max(S.glow, pop.v * 0.6);
-    glowSprite.material.opacity = glow * 0.9;
+    // Открытка поднимается только при открытой крышке
+    var cardV = Math.min(S.card, open * 1.4);
+    card.visible = cardV > 0.01;
+    card.position.y = G.H - 0.42 + cardV * 0.82;
+
+    // Свет изнутри
+    var glow = Math.max(S.glow, hover * 0.42);
     glowSprite.visible = glow > 0.01;
-    glowLight.intensity = glow * 2.2;
+    glowSprite.material.opacity = Math.min(1, glow) * 0.7;
+    glowSprite.scale.setScalar(2.4 + glow * 1.3);
+    glowLight.intensity = glow * 0.9;
 
-    // Цвет ленты: плавный переход по палитре
-    var n = ribbonPalette.length - 1;
-    var mix = clamp(S.ribbonMix, 0, n);
-    var i0 = Math.floor(mix), i1 = Math.min(n, i0 + 1);
-    tmpColor.copy(ribbonPalette[i0]).lerp(ribbonPalette[i1], mix - i0);
-    ribbonMat.color.copy(tmpColor);
+    // Цвета коробки и ленты по палитрам
+    mixPalette(boxPalette, S.boxMix, tmpColor);
+    bodyMat.color.copy(tmpColor);
+    lidMat.color.copy(tmpColor);
+    mixPalette(ribbonPalette, S.ribbonMix, ribbonMat.color);
 
-    // Тень на полу реагирует на высоту подарка
+    // Тень реагирует на высоту коробки
     var height = giftFloat.position.y;
-    var bs = 1 + height * 0.35;
+    var bs = 1 + Math.max(0, height) * 0.35;
     blob.scale.set(bs, bs, 1);
-    blob.material.opacity = clamp(0.85 - height * 0.5, 0.15, 1) * intro;
+    blob.material.opacity = clamp(0.9 - height * 0.5, 0.15, 1) * intro * calm;
 
-    // Фигурки: медленная орбита, покачивание, параллакс
-    for (var i = 0; i < shapes.length; i++) {
-      var sh = shapes[i];
-      sh.angle += sh.speed * dt * motion;
-      var ox = Math.cos(sh.angle) * sh.radius;
-      var oz = Math.sin(sh.angle) * sh.radius * 0.6 - 0.4;
-      sh.mesh.position.set(
-        ox + pointer.x * (oz + 3) * 0.06,
-        sh.y + Math.sin(time * 0.9 + sh.phase) * sh.bob * motion + pointer.y * 0.1,
-        oz
-      );
-      sh.mesh.rotation.x += sh.rot.x * dt * motion;
-      sh.mesh.rotation.y += sh.rot.y * dt * motion;
-      sh.mesh.visible = intro > 0.05;
-    }
-    shapesGroup.scale.setScalar(Math.min(1, intro * 1.1));
-
-    // Конфетти
-    var cm = motion;
-    for (var c = 0; c < conf.length; c++) {
-      var p = conf[c];
-      p.p.y -= p.fall * dt * cm;
-      p.p.x += Math.sin(time * p.sway * 2 + p.phase) * 0.25 * dt * cm;
-      if (p.p.y < -bounds.y) { p.p.y = bounds.y; p.p.x = (rand() - 0.5) * bounds.x * 2; }
-      p.r.x += p.vr.x * dt * cm; p.r.y += p.vr.y * dt * cm; p.r.z += p.vr.z * dt * cm;
-      dummy.position.set(p.p.x + pointer.x * 0.3 * (p.p.z + 5) * 0.2, p.p.y, p.p.z);
-      dummy.rotation.copy(p.r);
-      dummy.scale.setScalar(p.s * intro);
-      dummy.updateMatrix();
-      confetti.setMatrixAt(c, dummy.matrix);
-    }
-    confetti.instanceMatrix.needsUpdate = true;
-
-    // Залп
-    if (burstMesh.visible) {
-      var alive = 0;
-      for (var b = 0; b < burstAlive; b++) {
-        var q = bursts[b];
-        if (q.life < q.max) {
-          q.life += dt;
-          q.v.y -= 7.5 * dt;                 // гравитация
-          q.v.multiplyScalar(1 - 1.6 * dt);   // сопротивление воздуха
-          q.p.addScaledVector(q.v, dt);
-          q.r.x += q.vr.x * dt; q.r.y += q.vr.y * dt; q.r.z += q.vr.z * dt;
-          var fade = 1 - Math.pow(q.life / q.max, 3);
-          dummy.position.copy(q.p);
-          dummy.rotation.copy(q.r);
-          dummy.scale.setScalar(Math.max(0.0001, fade));
-          alive++;
-        } else {
-          dummy.scale.setScalar(0.0001);
-        }
-        dummy.updateMatrix();
-        burstMesh.setMatrixAt(b, dummy.matrix);
+    // Пыль медленно поднимается в тёплом свете
+    if (dust && dust.visible) {
+      var pa = dust.geometry.attributes.position.array;
+      var boost = 1 + hover * 1.5 + glow * 2;
+      for (var i = 0; i < dustData.length; i++) {
+        var d = dustData[i];
+        d.y += d.speed * dt * boost * motion;
+        if (d.y > 2.8) { d.y = -1.2; d.x = (rand() - 0.5) * 5.5; }
+        pa[i * 3] = d.x + Math.sin(time * 0.6 + d.phase) * d.sway;
+        pa[i * 3 + 1] = d.y;
+        pa[i * 3 + 2] = d.z;
       }
-      burstMesh.instanceMatrix.needsUpdate = true;
-      if (!alive) { burstMesh.visible = false; burstAlive = 0; }
+      dust.geometry.attributes.position.needsUpdate = true;
+      dust.material.opacity = 0.55 + Math.min(1, glow) * 0.35;
     }
+
+    // Камера: при переходе «влетает» сверху в открытую коробку
+    if (z > 0.0001) {
+      gift.updateMatrixWorld(true);
+      boxTop.set(0, G.H + 0.2, 0);
+      gift.localToWorld(boxTop);
+      camTarget.set(boxTop.x, boxTop.y + 1.6 * stage.scale.x, boxTop.z + 1.1 * stage.scale.x);
+      camera.position.lerpVectors(CAM, camTarget, z);
+      lookTarget.lerpVectors(LOOK, boxTop, Math.min(1, z * 1.4));
+      camera.lookAt(lookTarget);
+    } else if (camera.position.distanceToSquared(CAM) > 1e-8) {
+      camera.position.copy(CAM);
+      camera.lookAt(LOOK);
+    }
+
+    // Зона наведения — раз в несколько кадров (дёшево: 8 точек)
+    if (hitEl && (hitFrame++ % 8 === 0)) positionHit();
   }
 
   function render() { renderer.render(scene, camera); }
@@ -889,26 +851,51 @@
   });
 
   /* ------------------------------------------------------------------------
-     Публичный API для scroll.js
+     Публичный API
      ------------------------------------------------------------------------ */
   var lastStep = -1;
   api.setStep = function (i, dir) {
     if (i === lastStep) return;
     var prev = lastStep;
     lastStep = i;
-    // Шаг «Доставка»: залп конфетти из открытой коробки (только при скролле вперёд)
-    if (i === 3 && prev === 2 && dir > 0 && !reduced) burst(1);
-    // Лёгкий «толчок» вращения при смене шага
-    if (prev !== -1) spinVel += (dir > 0 ? 1 : -1) * (reduced ? 0.3 : 1.4);
+    if (prev !== -1 && !reduced) spinVel += (dir > 0 ? 1 : -1) * 1.1; // лёгкий «толчок» при смене шага
   };
-  api.burst = burst;
+
+  api.setHover = function (v) { if (!opening) hoverTarget = v ? 1 : 0; };
+
+  // Открыть коробку и «влететь» в неё. Возвращает задержку (с) до начала шторки.
+  api.open = function () {
+    if (opening) return 0;
+    opening = true;
+    hoverTarget = 1;
+    if (!window.gsap || reduced) { params.lidOpen = 1; params.glow = 1; return 0; }
+    gsap.to(params, { lidOpen: 1, glow: 1.8, duration: 0.95, ease: 'power3.inOut', overwrite: 'auto' });
+    gsap.to(params, { zoom: 1, duration: 1.5, ease: 'power3.in', delay: 0.1, overwrite: 'auto' });
+    return 0.5;
+  };
+
+  // Центр коробки на экране (откуда «разливается» свет при переходе)
+  api.screenPoint = function () {
+    gift.updateMatrixWorld(true);
+    boxTop.set(0, G.H, 0);
+    gift.localToWorld(boxTop);
+    var p = boxTop.clone().project(camera);
+    return { x: (p.x + 1) / 2 * window.innerWidth, y: (1 - p.y) / 2 * window.innerHeight };
+  };
+
+  // Сброс (например, вернулись на страницу кнопкой «Назад»)
+  api.reset = function () {
+    opening = false;
+    hoverTarget = 0;
+    if (window.gsap) gsap.killTweensOf(params);
+    params.zoom = 0; params.lidOpen = 0; params.glow = 0; params.intro = 1;
+    for (var k in params) smooth[k] = params[k];
+    start();
+  };
+
   api.setActive = function (v) {
     active = !!v;
     canvas.classList.toggle('is-paused', !active);
-    if (!active && hovering) {
-      hovering = false;
-      window.dispatchEvent(new CustomEvent('dargo:gifthover', { detail: false }));
-    }
     if (active) start(); else stop();
   };
   api.refresh = resize;
@@ -923,7 +910,7 @@
 
   function playIntro() {
     if (window.gsap && !reduced) {
-      gsap.to(params, { intro: 1, duration: 1.8, ease: 'elastic.out(1, 0.6)', delay: 0.15 });
+      gsap.to(params, { intro: 1, duration: 2, ease: 'power3.out', delay: 0.1 });
     } else {
       params.intro = 1;
     }
@@ -931,49 +918,119 @@
   if (window.DARGO_READY) playIntro();
   else window.addEventListener('dargo:ready', playIntro, { once: true });
 
+  // Текстуры с текстом перерисовываем, когда загрузятся шрифты
+  if (document.fonts && document.fonts.load) {
+    Promise.all([
+      document.fonts.load('600 120px Unbounded', SC.foilText || 'ДАРГО'),
+      document.fonts.load('500 40px Onest', SC.foilSubtext || 'ПОДАРКИ')
+    ]).then(function () {
+      redraw(foilTex, drawFoil);
+      redraw(cardTex, drawCard);
+    }).catch(noop);
+  }
+
   /* ------------------------------------------------------------------------
      Процедурные текстуры
      ------------------------------------------------------------------------ */
 
-  // Обёрточная бумага: коралловый фон, кремовые горошки и звёздочки
-  function makePaperTexture() {
-    var size = 256;
+  // Бумага коробки: мелкое зерно. withShade — «нарисованная» тень от крышки и у дна.
+  // (UV боковых стенок ExtrudeGeometry: v = 1 + фаска − высота, поэтому верх стенки
+  //  оказывается внизу холста, а низ стенки — вверху.)
+  function paperTexture(withShade) {
+    var size = Q.tex;
     var c = document.createElement('canvas');
     c.width = c.height = size;
     var g = c.getContext('2d');
-    g.fillStyle = COLORS.box;
-    g.fillRect(0, 0, size, size);
-    g.fillStyle = COLORS.pattern;
-    for (var y = 0; y < 4; y++) {
-      for (var x = 0; x < 4; x++) {
-        var cx = x * 64 + (y % 2) * 32 + 16, cy = y * 64 + 16;
-        g.globalAlpha = 0.5;
-        if ((x + y) % 3 === 0) drawStar(g, cx, cy, 9, 4);
-        else { g.beginPath(); g.arc(cx, cy, 5, 0, Math.PI * 2); g.fill(); }
-      }
+    var img = g.createImageData(size, size);
+    for (var i = 0; i < img.data.length; i += 4) {
+      var v = 232 + Math.random() * 23;
+      img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v; img.data[i + 3] = 255;
     }
-    g.globalAlpha = 1;
+    g.putImageData(img, 0, 0);
+    if (withShade) {
+      var yLid = (1 - (1 + G.B - LID_Y)) * size;          // нижний край крышки
+      var yFade = (1 - (1 + G.B - (LID_Y - 0.17))) * size; // где тень растворяется
+      var grd = g.createLinearGradient(0, yFade, 0, yLid);
+      grd.addColorStop(0, 'rgba(0,0,0,0)');
+      grd.addColorStop(1, 'rgba(0,0,0,0.5)');
+      g.fillStyle = grd;
+      g.fillRect(0, yFade, size, yLid - yFade);
+      g.fillStyle = 'rgba(0,0,0,0.5)';
+      g.fillRect(0, yLid, size, size - yLid);
+      var ao = g.createLinearGradient(0, 0, 0, size * 0.12);
+      ao.addColorStop(0, 'rgba(0,0,0,0.3)');
+      ao.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = ao;
+      g.fillRect(0, 0, size, size * 0.12);
+    }
     var tex = new THREE.CanvasTexture(c);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(0.85, 0.85);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     return tex;
   }
 
-  function drawStar(g, cx, cy, R, r) {
+  // Текстура из canvas с функцией рисования (перерисовывается после загрузки шрифтов)
+  function textTexture(w, h, draw) {
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    var tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return tex;
+  }
+  function redraw(tex, draw) {
+    var c = tex.image;
+    var g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    draw(g, c.width, c.height);
+    tex.needsUpdate = true;
+  }
+
+  // Текст с разрядкой (letter-spacing) — вручную, чтобы работало во всех браузерах
+  function spacedText(g, text, cx, y, spacing) {
+    var chars = Array.from(text);
+    var widths = chars.map(function (ch) { return g.measureText(ch).width; });
+    var total = widths.reduce(function (a, b) { return a + b; }, 0) + spacing * (chars.length - 1);
+    var x = cx - total / 2;
+    g.textAlign = 'left';
+    chars.forEach(function (ch, i) { g.fillText(ch, x, y); x += widths[i] + spacing; });
+  }
+
+  // Тиснение: белые буквы на прозрачном фоне (цвет даёт металл материала)
+  function drawFoil(g, w, h) {
+    g.fillStyle = '#fff';
+    g.textBaseline = 'alphabetic';
+    g.font = '600 120px Unbounded, "Arial Black", sans-serif';
+    spacedText(g, SC.foilText || 'ДАРГО', w / 2, 168, 26);
+    g.fillRect(w / 2 - 150, 206, 300, 3);
+    g.font = '500 40px Onest, Arial, sans-serif';
+    spacedText(g, SC.foilSubtext || 'ПОДАРКИ С ЗАБОТОЙ', w / 2, 274, 11);
+  }
+
+  // Открытка: кремовая бумага, золотая рамка, надпись
+  function drawCard(g, w, h) {
+    g.fillStyle = '#F6EEE2';
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#C9A46A';
+    g.lineWidth = 4;
+    g.strokeRect(22, 22, w - 44, h - 44);
+    g.fillStyle = '#3A2A22';
+    g.textAlign = 'center';
+    g.font = '500 54px Unbounded, Arial, sans-serif';
+    g.fillText(SC.cardText || 'Для тебя', w / 2, h / 2 + 10);
+    g.fillStyle = '#B5654C';
     g.beginPath();
-    for (var i = 0; i < 10; i++) {
-      var a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-      var rad = i % 2 ? r : R;
-      g[i ? 'lineTo' : 'moveTo'](cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
-    }
-    g.closePath();
+    var hx = w / 2, hy = h / 2 + 60;
+    g.moveTo(hx, hy + 14);
+    g.bezierCurveTo(hx - 24, hy - 2, hx - 12, hy - 20, hx, hy - 8);
+    g.bezierCurveTo(hx + 12, hy - 20, hx + 24, hy - 2, hx, hy + 14);
     g.fill();
   }
 
-  // Радиальный градиент (свечение, мягкая тень)
-  function radialTexture(inner, outer) {
+  // Радиальный градиент (свечение, мягкая тень). asData — для alphaMap (без sRGB)
+  function radialTexture(inner, outer, asData) {
     var size = 128;
     var c = document.createElement('canvas');
     c.width = c.height = size;
@@ -984,29 +1041,32 @@
     g.fillStyle = grd;
     g.fillRect(0, 0, size, size);
     var tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    if (!asData) tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
 
-  // Процедурное окружение: тёплый градиентный купол + «софтбоксы» → PMREM
+  // Процедурное окружение: тёплый купол + «софтбоксы» → PMREM (считается один раз)
   function buildEnvironment() {
     var envScene = new THREE.Scene();
     var geo = new THREE.SphereGeometry(10, 32, 16);
     var colors = [];
-    var top = new THREE.Color('#FFF8EE'), mid = new THREE.Color('#FFD9B8'), bottom = new THREE.Color('#E8866A');
+    var top = new THREE.Color('#FFF6EA'), mid = new THREE.Color('#E9D2B8'), bottom = new THREE.Color('#5A4032');
     var c = new THREE.Color();
     var pa = geo.attributes.position;
     for (var i = 0; i < pa.count; i++) {
-      var t = pa.getY(i) / 10; // −1…1
-      if (t > 0) c.copy(mid).lerp(top, t); else c.copy(mid).lerp(bottom, -t);
+      var t = pa.getY(i) / 10;
+      if (t > 0) c.copy(mid).lerp(top, t); else c.copy(mid).lerp(bottom, Math.min(1, -t * 1.4));
       colors.push(c.r, c.g, c.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     envScene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
 
-    // Яркие панели дают красивые блики на ленте и лаке
-    [[-5, 5, 5, 5, 3, 3.2], [6, 3, 2, 3, 4, 2.2], [0, 8, -2, 6, 2, 2.6]].forEach(function (s) {
-      var panel = new THREE.Mesh(new THREE.PlaneGeometry(s[3], s[4]), new THREE.MeshBasicMaterial({ color: new THREE.Color(s[5], s[5], s[5]), side: THREE.DoubleSide }));
+    // [x, y, z, ширина, высота, яркость]
+    [[-5, 5, 5, 5, 3, 3.0], [6, 3, 2, 3, 4, 2.0], [0, 8, -2, 6, 2, 2.4], [0, 1.5, 9, 7, 3, 1.7]].forEach(function (s) {
+      var panel = new THREE.Mesh(
+        new THREE.PlaneGeometry(s[3], s[4]),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(s[5], s[5] * 0.94, s[5] * 0.84), side: THREE.DoubleSide })
+      );
       panel.position.set(s[0], s[1], s[2]);
       panel.lookAt(0, 0, 0);
       envScene.add(panel);

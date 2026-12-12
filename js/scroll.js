@@ -1,14 +1,16 @@
 /* ==========================================================================
-   scroll.js — скролл и анимации «Дарго»
+   scroll.js — скролл и анимации «Дарго» (общий для обеих страниц)
    1. Lenis (инерционный скролл) + связка с GSAP ScrollTrigger
-   2. Якорные ссылки (плавный переход)
+   2. Якорные ссылки и переход к якорю из адреса (index.html#quiz)
    3. Разбиение текста на слова и буквы
-   4. Появление hero после прелоадера
-   5. Переход hero → «Как это работает»
-   6. «Как это работает»: pin + 4 шага + управление 3D-сценой
-   7. Пауза 3D, когда сцену закрыл контент
-   8. Маркиза со скоростью от скролла
-   9. Появление блоков (маски, стаггер), параллакс
+   4. Появление первого экрана после прелоадера/шторки
+   5. Главная: уход с первого экрана, зона наведения на коробку
+   6. Главная: «Как это работает» — pin + 4 шага + управление коробкой
+   7. Главная: пауза 3D, когда сцену закрыл контент
+   8. Маркиза со скоростью от скролла (на паузе вне экрана)
+   9. Подборки: горизонтальная галерея с параллаксом картинок
+   10. Появление блоков при скролле, параллакс
+   Каждая функция сама проверяет, есть ли её секция на странице.
    ========================================================================== */
 (function () {
   'use strict';
@@ -16,16 +18,18 @@
   var doc = document;
   var root = doc.documentElement;
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var Scene = window.DargoScene || { params: {}, setStep: function () {}, setActive: function () {} };
-  var P = Scene.params;
+  var Scene = window.DargoScene || { params: {}, setStep: function () {}, setActive: function () {}, setHover: function () {} };
+  var P = Scene.params || {};
 
   function $(sel, ctx) { return (ctx || doc).querySelector(sel); }
   function $$(sel, ctx) { return Array.prototype.slice.call((ctx || doc).querySelectorAll(sel)); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function pad2(n) { return n < 10 ? '0' + n : String(n); }
 
   // Без GSAP показываем всё статично
   if (!window.gsap || !window.ScrollTrigger) {
     root.classList.add('no-gsap');
-    window.DargoScroll = { lenis: null, scrollTo: function (el) { el && el.scrollIntoView(); } };
+    window.DargoScroll = { lenis: null, scrollTo: function (el) { if (el && el.scrollIntoView) el.scrollIntoView(); } };
     return;
   }
 
@@ -33,7 +37,8 @@
   ScrollTrigger.config({ ignoreMobileResize: true });
   gsap.defaults({ ease: 'power3.out', duration: 1 });
 
-  // Всегда начинаем сверху: прелоадер и intro рассчитаны на первый экран
+  // Начинаем сверху; к якорю из адреса перейдём сами, когда всё посчитается
+  var startHash = window.location.hash;
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   window.scrollTo(0, 0);
 
@@ -43,7 +48,7 @@
   var lenis = null;
   if (window.Lenis && !reduced) {
     lenis = new Lenis({
-      lerp: 0.085,           // инерция: меньше = плавнее
+      lerp: 0.09,            // инерция: меньше = плавнее и «тяжелее»
       smoothWheel: true,
       wheelMultiplier: 1,
       touchMultiplier: 1.4
@@ -51,28 +56,49 @@
     lenis.on('scroll', ScrollTrigger.update);
     gsap.ticker.add(function (time) { lenis.raf(time * 1000); });
     gsap.ticker.lagSmoothing(0);
-    if (!window.DARGO_READY) lenis.stop(); // запустим после прелоадера
+    if (!window.DARGO_READY) lenis.stop(); // запустим, когда страница откроется
   }
 
-  // Плавная прокрутка к элементу или к координате
+  window.addEventListener('dargo:ready', function () { if (lenis) lenis.start(); });
+
+  var galleryST = null; // ScrollTrigger горизонтальной галереи (если активна)
+
+  // Куда скроллить, чтобы увидеть элемент (учитывает горизонтальную галерею)
+  function targetFor(el) {
+    var card = el.closest ? el.closest('[data-coll]') : null;
+    if (card && galleryST) {
+      var track = card.parentNode;
+      var dist = Math.max(1, track.scrollWidth - window.innerWidth);
+      var first = track.firstElementChild;
+      var p = clamp((card.offsetLeft - first.offsetLeft) / dist, 0, 1);
+      return galleryST.start + (galleryST.end - galleryST.start) * p + 2;
+    }
+    return el;
+  }
+
   function scrollTo(target, opts) {
     opts = opts || {};
+    var t = (typeof target === 'number') ? target : targetFor(target);
     if (lenis) {
-      lenis.scrollTo(target, {
+      // Lenis помнит высоту страницы; после закрепления секций она меняется — обновляем
+      if (lenis.resize) lenis.resize();
+      lenis.scrollTo(t, {
         offset: opts.offset || 0,
         duration: opts.duration || 1.5,
-        easing: function (t) { return 1 - Math.pow(1 - t, 4); } // ≈ power3.out
+        immediate: !!opts.immediate,
+        force: true,
+        easing: function (x) { return 1 - Math.pow(1 - x, 4); } // ≈ power3.out
       });
     } else {
-      var y = typeof target === 'number' ? target : target.getBoundingClientRect().top + window.scrollY + (opts.offset || 0);
-      window.scrollTo({ top: y, behavior: reduced ? 'auto' : 'smooth' });
+      var y = typeof t === 'number' ? t : t.getBoundingClientRect().top + window.scrollY + (opts.offset || 0);
+      window.scrollTo({ top: y, behavior: (reduced || opts.immediate) ? 'auto' : 'smooth' });
     }
   }
 
   window.DargoScroll = { lenis: lenis, scrollTo: scrollTo };
 
   /* ------------------------------------------------------------------------
-     2. Якорные ссылки
+     2. Якорные ссылки (#…) — плавно; якорь из адреса — сразу
      ------------------------------------------------------------------------ */
   doc.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href^="#"]');
@@ -83,19 +109,23 @@
     if (!el) return;
     e.preventDefault();
     scrollTo(el);
-    // Доступность: переносим фокус к цели без прыжка
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
     el.focus({ preventScroll: true });
   });
 
+  function jumpToStartHash() {
+    if (!startHash || startHash.length < 2) return;
+    var el = doc.getElementById(startHash.slice(1));
+    if (el) scrollTo(el, { immediate: true });
+  }
+
   /* ------------------------------------------------------------------------
      3. Разбиение текста: слова (.w) → буквы (.c)
-        Слово не переносится посередине, вложенные теги (<em>) сохраняются.
      ------------------------------------------------------------------------ */
   function splitText(el, mode) {
     if (el.__split) return el.__split;
     el.setAttribute('aria-label', el.textContent.replace(/\s+/g, ' ').trim());
-    var chars = [], words = [];
+    var chars = [];
 
     (function walk(node) {
       Array.prototype.slice.call(node.childNodes).forEach(function (child) {
@@ -107,22 +137,14 @@
             var w = doc.createElement('span');
             w.className = 'w';
             w.setAttribute('aria-hidden', 'true');
-            if (mode === 'chars') {
-              Array.from(part).forEach(function (ch) {
-                var c = doc.createElement('span');
-                c.className = 'c';
-                c.textContent = ch;
-                w.appendChild(c);
-                chars.push(c);
-              });
-            } else {
-              var inner = doc.createElement('span');
-              inner.className = 'c';
-              inner.textContent = part;
-              w.appendChild(inner);
-              chars.push(inner);
-            }
-            words.push(w);
+            var pieces = mode === 'chars' ? Array.from(part) : [part];
+            pieces.forEach(function (ch) {
+              var c = doc.createElement('span');
+              c.className = 'c';
+              c.textContent = ch;
+              w.appendChild(c);
+              chars.push(c);
+            });
             frag.appendChild(w);
           });
           node.replaceChild(frag, child);
@@ -132,34 +154,40 @@
       });
     })(el);
 
-    el.__split = { chars: chars, words: words };
+    el.__split = { chars: chars };
     return el.__split;
   }
 
   /* ------------------------------------------------------------------------
-     4. Появление hero (после события dargo:ready)
+     4. Появление первого экрана (после события dargo:ready)
      ------------------------------------------------------------------------ */
-  function initHeroIntro() {
-    var title = $('#hero-title');
+  function initIntro() {
+    var title = $('#hero-title') || $('#c-title');
     var split = title ? splitText(title, 'chars') : { chars: [] };
     var fades = $$('[data-hero-fade]');
     var chips = $$('[data-hero-chips] li');
     var header = $('#header');
+    var hit = $('[data-box-hit]');
 
-    if (reduced) return; // при reduced motion всё видно сразу
+    function enableBox() { if (hit) hit.classList.add('is-on'); }
 
-    gsap.set(split.chars, { yPercent: 115, rotate: 8 });
-    gsap.set(fades, { y: 30, opacity: 0 });
-    gsap.set(chips, { y: 20, opacity: 0, scale: 0.9 });
-    gsap.set(header, { yPercent: -100, opacity: 0 });
+    if (reduced) {
+      if (window.DARGO_READY) enableBox(); else window.addEventListener('dargo:ready', enableBox, { once: true });
+      return;
+    }
+
+    // (пустые списки пропускаем — на странице подборок, например, нет чипсов)
+    if (split.chars.length) gsap.set(split.chars, { yPercent: 115, rotate: 6 });
+    if (fades.length) gsap.set(fades, { y: 30, opacity: 0 });
+    if (chips.length) gsap.set(chips, { y: 20, opacity: 0 });
+    if (header) gsap.set(header, { yPercent: -100, opacity: 0 });
 
     function play() {
-      if (lenis) lenis.start();
-      var tl = gsap.timeline({ delay: 0.1 });
-      tl.to(split.chars, { yPercent: 0, rotate: 0, duration: 1.1, ease: 'power4.out', stagger: 0.028 })
-        .to(fades, { y: 0, opacity: 1, duration: 1, stagger: 0.09 }, 0.35)
-        .to(chips, { y: 0, opacity: 1, scale: 1, duration: 0.8, stagger: 0.07 }, 0.75)
-        .to(header, { yPercent: 0, opacity: 1, duration: 1, clearProps: 'transform,opacity' }, 0.2);
+      var tl = gsap.timeline({ delay: 0.05, onComplete: enableBox });
+      if (split.chars.length) tl.to(split.chars, { yPercent: 0, rotate: 0, duration: 1.2, ease: 'power4.out', stagger: 0.025 }, 0);
+      if (fades.length) tl.to(fades, { y: 0, opacity: 1, duration: 1.1, stagger: 0.09 }, 0.35);
+      if (chips.length) tl.to(chips, { y: 0, opacity: 1, duration: 0.9, stagger: 0.07 }, 0.75);
+      if (header) tl.to(header, { yPercent: 0, opacity: 1, duration: 1.1, clearProps: 'transform,opacity' }, 0.2);
     }
 
     if (window.DARGO_READY) play();
@@ -167,25 +195,37 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. Переход hero → «Как это работает»: контент уходит, подарок поворачивается
+     5. Главная: уход с первого экрана
      ------------------------------------------------------------------------ */
   function initHeroOut() {
     var hero = $('#hero');
     if (!hero) return;
+    var hit = $('[data-box-hit]');
 
+    // Коробка поворачивается, пока первый экран уезжает
     gsap.to(P, {
-      heroSpin: -Math.PI * 0.5,
-      tiltX: 0.12,
+      heroSpin: -Math.PI * 0.45,
       ease: 'none',
       scrollTrigger: { trigger: hero, start: 'top top', end: 'bottom top', scrub: true }
     });
 
+    // Зона наведения/клика по коробке работает только на первом экране
+    if (hit) {
+      ScrollTrigger.create({
+        trigger: hero,
+        start: 'top top',
+        end: '15% top',
+        onLeave: function () { hit.classList.add('is-off'); Scene.setHover(false); },
+        onEnterBack: function () { hit.classList.remove('is-off'); }
+      });
+    }
+
     if (!reduced) {
-      gsap.to('.hero__content', {
-        yPercent: -18, opacity: 0, ease: 'none',
+      gsap.to('#hero .hero__content', {
+        yPercent: -16, opacity: 0, ease: 'none',
         scrollTrigger: { trigger: hero, start: 'top top', end: 'bottom 25%', scrub: true }
       });
-      gsap.to('.hero__hint, .hero__gift-hint', {
+      gsap.to('#hero .hero__hint, #hero .hero__box-hint', {
         opacity: 0, ease: 'none',
         scrollTrigger: { trigger: hero, start: 'top top', end: '20% top', scrub: true }
       });
@@ -193,11 +233,11 @@
   }
 
   /* ------------------------------------------------------------------------
-     6. «Как это работает»: секция закрепляется, 4 шага меняют подарок
-        Шаг 0 Анкета    — подарок делает оборот
-        Шаг 1 Варианты  — лента меняет цвет по палитре
-        Шаг 2 Упаковка  — открывается крышка, внутри свечение
-        Шаг 3 Доставка  — залп конфетти, крышка закрывается, подарок взлетает
+     6. «Как это работает»: секция закрепляется, 4 шага меняют коробку
+        Шаг 0 Анкета    — коробка делает оборот
+        Шаг 1 Варианты  — коробка и лента примеряют цвета и возвращаются к фирменным
+        Шаг 2 Упаковка  — открывается крышка, поднимается открытка, тёплый свет
+        Шаг 3 Доставка  — открытка внутрь, крышка закрывается, коробка «уезжает»
      ------------------------------------------------------------------------ */
   function initHow() {
     var section = $('#how');
@@ -208,7 +248,6 @@
     var n = panels.length || 4;
     var current = 0;
 
-    // Анимация смены текста шага
     function showStep(i, dir) {
       if (i === current) return;
       var prev = current;
@@ -233,7 +272,6 @@
       Scene.setStep(i, d);
     }
 
-    // Стартовое состояние: первый шаг виден, остальные скрыты
     panels.forEach(function (p, k) {
       gsap.set($$('.step__anim', p), { opacity: k === 0 ? 1 : 0, yPercent: 0 });
     });
@@ -249,25 +287,24 @@
         anticipatePin: 1,
         invalidateOnRefresh: true,
         onUpdate: function (self) {
-          var i = Math.min(n - 1, Math.floor(self.progress * n));
-          showStep(i, self.direction);
+          showStep(Math.min(n - 1, Math.floor(self.progress * n)), self.direction);
         }
       }
     });
 
-    // Прогресс-бар на всю длину
     tl.fromTo(bar, { scaleX: 0 }, { scaleX: 1, duration: n }, 0);
 
-    // Состояния 3D-подарка (единица времени = один шаг)
-    tl.to(P, { spin: Math.PI * 2, tiltX: 0.05, duration: 1, ease: 'power2.inOut' }, 0)
-      .to(P, { ribbonMix: 2, duration: 0.8, ease: 'power1.inOut' }, 1.1)
-      .to(P, { spin: Math.PI * 2.5, scale: 1.06, duration: 1, ease: 'power1.inOut' }, 1)
-      .to(P, { lidOpen: 1, glow: 1, duration: 0.55, ease: 'power2.out' }, 2.05)
-      .to(P, { spin: Math.PI * 2.85, tiltX: 0.22, duration: 0.9, ease: 'power1.inOut' }, 2)
-      .to(P, { lidOpen: 0, glow: 0, tiltX: 0, duration: 0.35, ease: 'power2.inOut' }, 3.3)
-      .to(P, { lift: 0.55, spin: Math.PI * 4, scale: 0.92, duration: 0.7, ease: 'power2.inOut' }, 3.3);
+    // Состояния коробки (единица времени = один шаг)
+    tl.to(P, { spin: Math.PI * 2, tiltX: 0.06, duration: 1, ease: 'power2.inOut' }, 0)
+      .to(P, { spin: Math.PI * 2.5, duration: 1, ease: 'power1.inOut' }, 1)
+      .to(P, { boxMix: 3, ribbonMix: 3, duration: 0.85, ease: 'none' }, 1.05)
+      .to(P, { spin: Math.PI * 2.5 + 0.35, tiltX: 0.24, duration: 0.9, ease: 'power1.inOut' }, 2)
+      .to(P, { lidOpen: 1, glow: 1, duration: 0.45, ease: 'power2.out' }, 2.05)
+      .to(P, { card: 1, duration: 0.4, ease: 'power2.out' }, 2.35)
+      .to(P, { card: 0, duration: 0.22, ease: 'power2.in' }, 3.02)
+      .to(P, { lidOpen: 0, glow: 0, tiltX: 0, duration: 0.35, ease: 'power2.inOut' }, 3.25)
+      .to(P, { lift: 0.5, spin: Math.PI * 4, scale: 0.9, duration: 0.75, ease: 'power2.inOut' }, 3.25);
 
-    // Клик по «01 / 02 …» — прокрутка к середине нужного шага
     dots.forEach(function (dot, i) {
       dot.addEventListener('click', function () {
         var st = tl.scrollTrigger;
@@ -281,7 +318,17 @@
      ------------------------------------------------------------------------ */
   function initScenePause() {
     var after = $('.after-scene');
-    if (!after) return;
+    if (!after || !Scene.setActive) return;
+
+    // Коробка мягко растворяется, пока снизу наезжает контент (только opacity — дёшево)
+    var canvas = $('#scene');
+    if (canvas && !reduced) {
+      gsap.fromTo(canvas, { opacity: 1 }, {
+        opacity: 0, ease: 'none',
+        scrollTrigger: { trigger: after, start: 'top 90%', end: 'top 35%', scrub: true }
+      });
+    }
+
     ScrollTrigger.create({
       trigger: after,
       start: 'top top',
@@ -292,17 +339,19 @@
   }
 
   /* ------------------------------------------------------------------------
-     8. Маркиза: базовая скорость + ускорение и смена направления от скролла
+     8. Маркиза: базовая скорость + ускорение и смена направления от скролла.
+        Вне экрана не обновляется.
      ------------------------------------------------------------------------ */
   function initMarquee() {
+    var section = $('.marquee');
     var tracks = $$('[data-marquee]');
-    if (!tracks.length) return;
+    if (!section || !tracks.length) return;
 
     var rows = tracks.map(function (track) {
       var group = $('.marquee__group', track);
-      // Дублируем группу, пока лента не станет вдвое шире экрана (бесшовность)
       var clones = 1;
-      while (track.scrollWidth < window.innerWidth * 2.2 && clones < 8) {
+      // минимум две копии (иначе при прокрутке лента «кончается»), больше — для широких экранов
+      while ((clones < 2 || track.scrollWidth < window.innerWidth * 2.2) && clones < 8) {
         track.appendChild(group.cloneNode(true));
         clones++;
       }
@@ -310,10 +359,13 @@
       return { track: track, group: group, width: group.offsetWidth, x: 0, dir: parseFloat(track.getAttribute('data-dir')) || 1 };
     });
 
-    var velocity = 0;   // скорость скролла
-    var direction = 1;  // направление (1 вниз, −1 вверх)
-    var lastY = window.scrollY;
+    var visible = false;
+    ScrollTrigger.create({
+      trigger: section, start: 'top bottom', end: 'bottom top',
+      onToggle: function (self) { visible = self.isActive; }
+    });
 
+    var velocity = 0, direction = 1, lastY = window.scrollY;
     if (lenis) {
       lenis.on('scroll', function (e) {
         velocity = e.velocity;
@@ -325,8 +377,9 @@
       rows.forEach(function (r) { r.width = r.group.offsetWidth; });
     });
 
-    var base = reduced ? 0 : 40; // px/с
+    var base = reduced ? 0 : 38; // px/с
     gsap.ticker.add(function (time, deltaMs) {
+      if (!visible) return;
       var dt = Math.min(deltaMs, 50) / 1000;
       if (!lenis) {
         var y = window.scrollY;
@@ -337,10 +390,9 @@
       var boost = reduced ? 0 : Math.min(Math.abs(velocity) * 22, 900);
       rows.forEach(function (r) {
         r.x -= (base + boost) * r.dir * direction * dt;
-        // Зацикливание по ширине одной группы
         if (r.x <= -r.width) r.x += r.width;
         if (r.x > 0) r.x -= r.width;
-        var skew = reduced ? 0 : Math.max(-8, Math.min(8, velocity * -0.25 * r.dir));
+        var skew = reduced ? 0 : clamp(velocity * -0.25 * r.dir, -7, 7);
         r.track.style.transform = 'translate3d(' + r.x.toFixed(2) + 'px,0,0) skewX(' + skew.toFixed(2) + 'deg)';
       });
       if (!lenis) velocity *= 0.9;
@@ -348,7 +400,74 @@
   }
 
   /* ------------------------------------------------------------------------
-     9. Появление блоков при скролле
+     9. Подборки: горизонтальная галерея (десктоп) / список (телефон)
+     ------------------------------------------------------------------------ */
+  function initGallery() {
+    var section = $('.gallery');
+    if (!section) return;
+    var track = $('[data-gallery]', section);
+    var cards = $$('[data-coll]', section);
+    var bar = $('.gallery__bar span', section);
+    var current = $('[data-gallery-current]', section);
+    if (!track || !cards.length) return;
+
+    var mm = gsap.matchMedia();
+    mm.add({
+      desktop: '(min-width: 900px) and (prefers-reduced-motion: no-preference)',
+      other: '(max-width: 899px), (prefers-reduced-motion: reduce)'
+    }, function (ctx) {
+      if (ctx.conditions.desktop) {
+        var dist = function () { return Math.max(0, track.scrollWidth - window.innerWidth); };
+        var tween = gsap.to(track, {
+          x: function () { return -dist(); },
+          ease: 'none',
+          scrollTrigger: {
+            trigger: section,
+            start: 'top top',
+            end: function () { return '+=' + dist(); },
+            pin: true,
+            scrub: 1,
+            anticipatePin: 1,
+            invalidateOnRefresh: true,
+            onUpdate: function (self) {
+              if (bar) bar.style.transform = 'scaleX(' + self.progress.toFixed(4) + ')';
+              if (current) current.textContent = pad2(Math.min(cards.length, Math.round(self.progress * (cards.length - 1)) + 1));
+            }
+          }
+        });
+        galleryST = tween.scrollTrigger;
+
+        cards.forEach(function (card, i) {
+          // Картинка внутри рамки едет медленнее карточки — эффект глубины
+          gsap.fromTo($('.coll__img', card), { xPercent: -7 }, {
+            xPercent: 7, ease: 'none',
+            scrollTrigger: { trigger: card, containerAnimation: tween, start: 'left right', end: 'right left', scrub: true }
+          });
+          // Текст карточки появляется, когда она въезжает в кадр
+          var parts = $$('.coll__body > *', card);
+          gsap.from(parts, {
+            y: 40, opacity: 0, duration: 1, stagger: 0.06, ease: 'power3.out',
+            scrollTrigger: i === 0
+              ? { trigger: section, start: 'top 70%', once: true }
+              : { trigger: card, containerAnimation: tween, start: 'left 80%', once: true }
+          });
+        });
+
+        return function () { galleryST = null; };
+      }
+
+      // Телефон: карточки списком, появляются при скролле.
+      // Анимируем содержимое, а не саму карточку, — чтобы якоря (#story…) вели точно к ней.
+      if (!reduced) {
+        cards.forEach(function (card) {
+          gsap.from(card.children, { y: 50, opacity: 0, duration: 1, ease: 'power3.out', stagger: 0.08, scrollTrigger: { trigger: card, start: 'top 90%', once: true } });
+        });
+      }
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     10. Появление блоков
         [data-reveal]          — подъём + проявление
         [data-reveal="mask"]   — раскрытие маской снизу вверх
         [data-split-words]     — заголовок по словам из-под маски
@@ -361,7 +480,7 @@
     $$('[data-split-words]').forEach(function (el) {
       var split = splitText(el, 'words');
       gsap.from(split.chars, {
-        yPercent: 110, rotate: 4, duration: 1.1, ease: 'power4.out', stagger: 0.06,
+        yPercent: 110, rotate: 3, duration: 1.1, ease: 'power4.out', stagger: 0.06,
         scrollTrigger: { trigger: el, start: 'top 85%', once: true }
       });
     });
@@ -371,8 +490,8 @@
       var st = { trigger: el, start: 'top 88%', once: true };
       if (type === 'mask') {
         gsap.fromTo(el,
-          { clipPath: 'inset(100% 0% 0% 0% round 32px)', y: 60 },
-          { clipPath: 'inset(0% 0% 0% 0% round 32px)', y: 0, duration: 1.2, ease: 'power3.out', scrollTrigger: st,
+          { clipPath: 'inset(100% 0% 0% 0% round 28px)', y: 60 },
+          { clipPath: 'inset(0% 0% 0% 0% round 28px)', y: 0, duration: 1.2, ease: 'power3.out', scrollTrigger: st,
             onComplete: function () { el.style.clipPath = ''; } });
       } else {
         gsap.from(el, { y: 40, opacity: 0, duration: 1, ease: 'power3.out', scrollTrigger: st });
@@ -381,7 +500,7 @@
 
     $$('[data-stagger]').forEach(function (el) {
       gsap.from(el.children, {
-        y: 70, opacity: 0, duration: 1.1, ease: 'power3.out', stagger: 0.12,
+        y: 70, opacity: 0, duration: 1.1, ease: 'power3.out', stagger: 0.1,
         scrollTrigger: { trigger: el, start: 'top 85%', once: true }
       });
     });
@@ -389,20 +508,19 @@
     $$('[data-speed]').forEach(function (el) {
       var speed = parseFloat(el.getAttribute('data-speed')) || 0;
       gsap.to(el, {
-        yPercent: speed * -120, rotate: speed * 40, ease: 'none',
+        yPercent: speed * -120, rotate: speed * 60, ease: 'none',
         scrollTrigger: { trigger: el.parentNode, start: 'top bottom', end: 'bottom top', scrub: true }
       });
     });
 
     // Лента в CTA «рисуется» при скролле
-    var ribbon = $('.cta__ribbon path');
-    if (ribbon) {
+    $$('.cta__ribbon path').forEach(function (ribbon) {
       var len = ribbon.getTotalLength();
       gsap.fromTo(ribbon, { strokeDasharray: len, strokeDashoffset: len }, {
         strokeDashoffset: 0, ease: 'none',
-        scrollTrigger: { trigger: '.cta', start: 'top 80%', end: 'center center', scrub: true }
+        scrollTrigger: { trigger: ribbon.closest('.cta'), start: 'top 80%', end: 'center center', scrub: true }
       });
-    }
+    });
 
     // Большое слово в подвале выезжает снизу
     var word = $('.footer__word');
@@ -415,16 +533,21 @@
   }
 
   /* ------------------------------------------------------------------------
-     Запуск (порядок важен: pin-секция до триггеров ниже по странице)
+     Запуск (порядок важен: pin-секции раньше триггеров ниже по странице)
      ------------------------------------------------------------------------ */
-  initHeroIntro();
+  initIntro();
   initHeroOut();
   initHow();
   initScenePause();
+  initGallery();
   initMarquee();
   initReveals();
 
-  // Пересчёт после загрузки шрифтов (меняются размеры текста)
-  if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { ScrollTrigger.refresh(); });
+  // Пересчёт после загрузки шрифтов (меняются размеры текста), затем — к якорю из адреса
+  var fontsReady = (doc.fonts && doc.fonts.ready) ? doc.fonts.ready : Promise.resolve();
+  fontsReady.then(function () {
+    ScrollTrigger.refresh();
+    jumpToStartHash();
+  });
   window.addEventListener('load', function () { ScrollTrigger.refresh(); });
 })();

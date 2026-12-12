@@ -1,37 +1,41 @@
 <!DOCTYPE html>
-<html lang="ru" class="no-js">
+<html lang="ru" class="no-js" data-page="home">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Дарго — готовый подарок у получателя</title>
   <meta name="description" content="Дарго подбирает подарок по анкете, покупает, упаковывает и доставляет получателю. Не список идей, а готовый упакованный подарок.">
-  <meta name="theme-color" content="#FFF4E4">
+  <meta name="theme-color" content="#E9DFD3">
   <!-- Иконка вкладки: встроенный SVG, без внешних файлов -->
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='24' width='48' height='34' rx='8' fill='%23FF6B4A'/%3E%3Crect x='4' y='16' width='56' height='14' rx='6' fill='%23D9406B'/%3E%3Crect x='28' y='16' width='8' height='42' fill='%23FFB84D'/%3E%3Cpath d='M32 16c-6-12-20-8-12 0zM32 16c6-12 20-8 12 0z' fill='%23FFB84D'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='26' width='48' height='32' rx='5' fill='%233A2A22'/%3E%3Crect x='5' y='18' width='54' height='12' rx='4' fill='%233A2A22'/%3E%3Crect x='29' y='18' width='6' height='40' fill='%23D8B57A'/%3E%3Cpath d='M32 18c-6-11-19-8-11 0zM32 18c6-11 19-8 11 0z' fill='%23D8B57A'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
-  <!-- Помечаем, что JS включён (до отрисовки, чтобы не мигало) -->
-  <script>document.documentElement.className = document.documentElement.className.replace('no-js', 'js');</script>
+  <!-- До отрисовки: помечаем, что JS включён; при повторном визите вместо
+       прелоадера будет короткая шторка (класс is-arriving) -->
+  <script>
+    (function (d) {
+      var c = d.documentElement;
+      c.className = c.className.replace('no-js', 'js');
+      try { if (sessionStorage.getItem('dargo-visited')) c.className += ' is-arriving'; } catch (e) {}
+    })(document);
+  </script>
 </head>
 
-<body class="is-loading">
+<body>
 
   <a class="skip-link" href="#main">Перейти к содержимому</a>
 
   <!-- =====================================================================
-       ПРЕЛОАДЕР: рисуется лента с бантом, затем слои «срываются» вверх.
+       ПРЕЛОАДЕР (первый визит): рисуется лента с бантом, затем слои уходят вверх.
        Логика: ui.js → initPreloader()
        ===================================================================== -->
   <div class="preloader" id="preloader" aria-hidden="true">
-    <div class="preloader__layer preloader__layer--berry"></div>
+    <div class="preloader__layer preloader__layer--under"></div>
     <div class="preloader__layer preloader__layer--main">
       <div class="preloader__inner">
         <svg class="preloader__ribbon" viewBox="0 0 600 220" fill="none">
-          <!-- лента -->
           <path class="pl-draw pl-ribbon" d="M-10 140 C 110 30, 200 210, 300 110 S 490 30, 610 130"/>
-          <!-- петли банта -->
           <path class="pl-draw" d="M300 110 C 250 40, 190 60, 222 112 C 240 140, 284 128, 300 110"/>
           <path class="pl-draw" d="M300 110 C 350 40, 410 60, 378 112 C 360 140, 316 128, 300 110"/>
-          <!-- хвостики -->
           <path class="pl-draw" d="M300 110 C 292 140, 272 170, 252 200"/>
           <path class="pl-draw" d="M300 110 C 308 140, 328 170, 348 200"/>
           <circle class="pl-knot" cx="300" cy="110" r="11"/>
@@ -42,18 +46,20 @@
     </div>
   </div>
 
+  <!-- ШТОРКА ПЕРЕХОДА между страницами: «свет из коробки» заливает экран.
+       Логика: ui.js → initTransitions() -->
+  <div class="transition" aria-hidden="true">
+    <div class="transition__fill"><span class="transition__word" data-text="brand.name"></span></div>
+  </div>
+
   <!-- Кастомный курсор (только для мыши). Логика: ui.js → initCursor() -->
   <div class="cursor" aria-hidden="true">
     <div class="cursor__ring"><div class="cursor__circle"></div><span class="cursor__label"></span></div>
     <div class="cursor__dot"></div>
   </div>
 
-  <!-- Зерно поверх страницы для «бумажной» фактуры -->
-  <div class="grain" aria-hidden="true"></div>
-
   <!-- =====================================================================
-       ШАПКА: логотип, меню-якоря (заполняется из data.js → nav), CTA.
-       Прячется при скролле вниз. Логика: ui.js → initHeader(), initMenu()
+       ШАПКА: логотип, меню (из data.js → nav), CTA. Прячется при скролле вниз.
        ===================================================================== -->
   <header class="header" id="header">
     <div class="header__bar container">
@@ -64,10 +70,10 @@
 
       <nav class="nav" id="mainNav" aria-label="Основное меню">
         <ul class="nav__list" data-nav></ul>
-        <a class="btn btn--primary nav__cta" href="#quiz" data-text="ui.cta"></a>
+        <a class="btn btn--dark nav__cta" href="#quiz" data-text="ui.cta"></a>
       </nav>
 
-      <a class="btn btn--primary header__cta" href="#quiz" data-magnetic="0.4">
+      <a class="btn btn--dark header__cta" href="#quiz" data-magnetic="0.4">
         <span class="btn__label" data-text="ui.cta"></span>
       </a>
 
@@ -78,51 +84,52 @@
     </div>
   </header>
 
-  <!-- Фоновые мягкие пятна (под 3D-сценой) -->
-  <div class="backdrop" aria-hidden="true">
-    <span class="backdrop__blob backdrop__blob--1"></span>
-    <span class="backdrop__blob backdrop__blob--2"></span>
-    <span class="backdrop__blob backdrop__blob--3"></span>
-  </div>
+  <!-- Мягкий тёплый ореол за коробкой (статичный — не тратит FPS) -->
+  <div class="halo" aria-hidden="true"></div>
 
-  <!-- WebGL-канвас: фиксирован за контентом hero и «Как это работает».
-       Логика: scene.js -->
+  <!-- WebGL-канвас: фиксирован за контентом hero и «Как это работает». Логика: scene.js -->
   <canvas id="scene" class="scene" aria-hidden="true"></canvas>
 
   <main id="main" tabindex="-1">
 
+    <!-- Невидимая ссылка ровно над 3D-коробкой (scene.js ставит её размеры).
+         Наведение → крышка приподнимается; клик → коробка открывается и ведёт на подборки.
+         Это настоящая ссылка: работает с клавиатуры и без JS. -->
+    <a class="box-hit" href="collections.html" data-box-hit data-cursor="Открыть" data-aria="hero.boxLabel"></a>
+
     <!-- ===================================================================
-         HERO: заголовок по буквам + слоган + кнопки. 3D-подарок справа
+         HERO: заголовок по буквам + слоган + кнопки. Коробка справа
          (на телефоне сверху). Анимация появления: scroll.js → initHeroIntro()
          =================================================================== -->
     <section class="hero" id="hero" aria-labelledby="hero-title">
       <div class="container hero__inner">
         <div class="hero__content">
           <p class="eyebrow hero__eyebrow" data-hero-fade data-text="hero.eyebrow"></p>
-          <h1 class="hero__title" id="hero-title" data-split></h1>
+          <h1 class="hero__title" id="hero-title"></h1>
           <p class="hero__slogan" data-hero-fade data-text="hero.slogan"></p>
           <div class="hero__actions" data-hero-fade>
-            <a class="btn btn--primary btn--lg" href="#quiz" data-magnetic>
+            <a class="btn btn--dark btn--lg" href="#quiz" data-magnetic>
               <span class="btn__label" data-text="hero.cta"></span>
               <span class="btn__icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </span>
             </a>
-            <a class="btn btn--ghost btn--lg" href="#how" data-magnetic="0.25">
+            <a class="btn btn--ghost btn--lg" href="collections.html" data-magnetic="0.25">
               <span class="btn__label" data-text="hero.secondary"></span>
             </a>
           </div>
           <ul class="hero__chips" data-hero-chips></ul>
         </div>
 
-        <!-- Запасной SVG-подарок, если WebGL недоступен (класс .no-webgl) -->
+        <!-- Запасной SVG-бокс, если WebGL недоступен (класс .no-webgl) -->
         <div class="hero__fallback" aria-hidden="true">
-          <svg viewBox="0 0 240 240">
-            <rect x="40" y="96" width="160" height="120" rx="18" fill="#FF6B4A"/>
-            <rect x="30" y="72" width="180" height="40" rx="14" fill="#FF8566"/>
-            <rect x="108" y="72" width="24" height="144" fill="#FFB84D"/>
-            <path d="M120 72c-20-44-70-30-40 0zM120 72c20-44 70-30 40 0z" fill="#FFB84D"/>
-            <circle cx="120" cy="72" r="10" fill="#F2A23A"/>
+          <svg viewBox="0 0 260 200">
+            <ellipse cx="130" cy="188" rx="96" ry="8" fill="rgba(60,36,24,.18)"/>
+            <rect x="34" y="84" width="192" height="98" rx="8" fill="#3A2A22"/>
+            <rect x="26" y="60" width="208" height="36" rx="7" fill="#46332A"/>
+            <rect x="122" y="60" width="16" height="36" fill="#E4CDA6"/>
+            <path d="M130 62c-18-28-58-20-36 0zM130 62c18-28 58-20 36 0z" fill="#E4CDA6"/>
+            <text x="130" y="142" text-anchor="middle" fill="#D8B57A" font-size="16" letter-spacing="5" font-family="Unbounded, sans-serif">ДАРГО</text>
           </svg>
         </div>
       </div>
@@ -131,25 +138,23 @@
         <span class="hero__hint-line" aria-hidden="true"></span>
         <span data-text="hero.scrollHint"></span>
       </p>
-      <p class="hero__gift-hint" data-hero-fade aria-hidden="true">
-        <span class="hero__gift-dot"></span><span data-text="hero.giftHint"></span>
+      <p class="hero__box-hint" data-hero-fade aria-hidden="true">
+        <span class="hero__box-dot"></span>
+        <span class="only-mouse" data-text="hero.boxHint"></span>
+        <span class="only-touch" data-text="hero.boxHintTouch"></span>
       </p>
     </section>
 
     <!-- ===================================================================
          «КАК ЭТО РАБОТАЕТ»: секция закрепляется (pin), 4 шага из data.js → steps.
-         Подарок на сцене меняется на каждом шаге. Логика: scroll.js → initHow()
+         Коробка меняется на каждом шаге. Логика: scroll.js → initHow()
          =================================================================== -->
     <section class="how" id="how" aria-labelledby="how-title">
       <div class="container how__inner">
         <div class="how__content">
           <p class="eyebrow" data-text="how.eyebrow"></p>
           <h2 class="how__title" id="how-title" data-text="how.title"></h2>
-
-          <!-- Панели шагов (генерирует ui.js) -->
           <ol class="how__steps" data-steps></ol>
-
-          <!-- Навигация по шагам + прогресс -->
           <div class="how__nav" data-steps-nav aria-label="Шаги"></div>
           <div class="how__bar" aria-hidden="true"><span></span></div>
         </div>
@@ -160,15 +165,12 @@
          Когда этот блок доходит до верха экрана, рендер 3D ставится на паузу. -->
     <div class="after-scene">
 
-      <!-- =================================================================
-           МАРКИЗА: две «ленты» с поводами. Скорость зависит от скролла.
-           Тексты: data.js → marquee. Логика: scroll.js → initMarquee()
-           ================================================================= -->
+      <!-- МАРКИЗА: две атласные «ленты» с поводами. Скорость зависит от скролла. -->
       <section class="marquee" aria-label="Поводы для подарка">
-        <div class="marquee__band marquee__band--coral">
+        <div class="marquee__band marquee__band--dark">
           <div class="marquee__track" data-marquee data-dir="1"></div>
         </div>
-        <div class="marquee__band marquee__band--cocoa">
+        <div class="marquee__band marquee__band--light">
           <div class="marquee__track" data-marquee data-dir="-1"></div>
         </div>
       </section>
@@ -194,22 +196,25 @@
       </section>
 
       <!-- =================================================================
-           РАЗДЕЛ-ЗАГОТОВКА: #catalog — КАТАЛОГ
-           Что вставить: сетку карточек с фильтрами. Демо-карточки берутся из
-           data.js → sections.catalog.cards (tilt + курсор «Открыть»).
+           #catalog — ПОДБОРКИ (превью). Карточки из data.js → collections.items,
+           каждая ведёт на collections.html к своей подборке.
            ================================================================= -->
-      <section class="section" id="catalog" aria-labelledby="catalog-title">
+      <section class="section section--tinted" id="catalog" aria-labelledby="catalog-title">
         <div class="container">
-          <header class="section__head">
-            <p class="eyebrow" data-reveal data-text="sections.catalog.eyebrow"></p>
-            <h2 class="section__title" id="catalog-title" data-split-words data-text="sections.catalog.title"></h2>
-            <p class="section__lead" data-reveal data-text="sections.catalog.lead"></p>
-          </header>
-          <ul class="cards" data-catalog data-stagger></ul>
-          <div class="placeholder placeholder--slim" data-reveal="mask">
-            <span class="placeholder__tag">#catalog</span>
-            <p data-text="sections.catalog.todo"></p>
+          <div class="section__row">
+            <header class="section__head">
+              <p class="eyebrow" data-reveal data-text="sections.catalog.eyebrow"></p>
+              <h2 class="section__title" id="catalog-title" data-split-words data-text="sections.catalog.title"></h2>
+              <p class="section__lead" data-reveal data-text="sections.catalog.lead"></p>
+            </header>
+            <a class="btn btn--ghost section__more" href="collections.html" data-magnetic="0.3" data-reveal>
+              <span class="btn__label" data-text="sections.catalog.button"></span>
+              <span class="btn__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </a>
           </div>
+          <ul class="teasers" data-teasers data-stagger></ul>
         </div>
       </section>
 
@@ -217,7 +222,7 @@
            РАЗДЕЛ-ЗАГОТОВКА: #packaging — УПАКОВКА
            Что вставить: галерею упаковок, выбор ленты. Цена: data.js → prices.packaging
            ================================================================= -->
-      <section class="section section--tinted" id="packaging" aria-labelledby="packaging-title">
+      <section class="section" id="packaging" aria-labelledby="packaging-title">
         <div class="container split">
           <header class="section__head">
             <p class="eyebrow" data-reveal data-text="sections.packaging.eyebrow"></p>
@@ -237,13 +242,13 @@
            Что вставить: форму заявки, кейсы, логотипы клиентов.
            Комиссия: data.js → prices.commissionPercent
            ================================================================= -->
-      <section class="section" id="business" aria-labelledby="business-title">
+      <section class="section section--tinted" id="business" aria-labelledby="business-title">
         <div class="container split split--reverse">
           <header class="section__head">
             <p class="eyebrow" data-reveal data-text="sections.business.eyebrow"></p>
             <h2 class="section__title" id="business-title" data-split-words data-text="sections.business.title"></h2>
             <p class="section__lead" data-reveal data-text="sections.business.lead"></p>
-            <p class="price-tag price-tag--berry" data-reveal><span data-text="sections.business.price"></span><small data-text="sections.business.priceNote"></small></p>
+            <p class="price-tag price-tag--alt" data-reveal><span data-text="sections.business.price"></span><small data-text="sections.business.priceNote"></small></p>
           </header>
           <div class="placeholder placeholder--tall" data-reveal="mask">
             <span class="placeholder__tag">#business</span>
@@ -271,34 +276,28 @@
         </div>
       </section>
 
-      <!-- =================================================================
-           ФИНАЛЬНЫЙ CTA
-           ================================================================= -->
+      <!-- ФИНАЛЬНЫЙ CTA -->
       <section class="cta" id="cta" aria-labelledby="cta-title">
         <div class="cta__card">
-          <!-- декоративные фигурки с параллаксом (data-speed) -->
-          <svg class="cta__deco cta__deco--star" data-speed="-0.6" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2l5 12 13 1-10 8 3 13-11-7-11 7 3-13L2 15l13-1z"/></svg>
-          <svg class="cta__deco cta__deco--heart" data-speed="0.5" viewBox="0 0 40 36" aria-hidden="true"><path d="M20 34S2 23 2 11C2 5 7 2 11 2c4 0 7 3 9 6 2-3 5-6 9-6 4 0 9 3 9 9 0 12-18 23-18 23z"/></svg>
-          <svg class="cta__deco cta__deco--ball" data-speed="-0.35" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18"/></svg>
+          <svg class="cta__deco cta__deco--spark" data-speed="-0.6" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 0c1.5 11 7.5 17 20 20-12.5 3-18.5 9-20 20-1.5-11-7.5-17-20-20 12.5-3 18.5-9 20-20z"/></svg>
+          <svg class="cta__deco cta__deco--spark2" data-speed="0.5" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 0c1.5 11 7.5 17 20 20-12.5 3-18.5 9-20 20-1.5-11-7.5-17-20-20 12.5-3 18.5-9 20-20z"/></svg>
           <svg class="cta__ribbon" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
             <path d="M-20 220 C 200 80, 380 300, 600 160 S 1000 40, 1220 140"/>
           </svg>
 
-          <p class="eyebrow" data-reveal data-text="cta.eyebrow"></p>
+          <p class="eyebrow eyebrow--light" data-reveal data-text="cta.eyebrow"></p>
           <h2 class="cta__title" id="cta-title" data-split-words data-text="cta.title"></h2>
           <p class="cta__text" data-reveal data-text="cta.text"></p>
-          <a class="btn btn--dark btn--xl" href="#quiz" data-magnetic data-reveal>
+          <a class="btn btn--light btn--xl" href="#quiz" data-magnetic data-reveal>
             <span class="btn__label" data-text="cta.button"></span>
             <span class="btn__icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </span>
           </a>
         </div>
       </section>
 
-      <!-- =================================================================
-           ПОДВАЛ
-           ================================================================= -->
+      <!-- ПОДВАЛ -->
       <footer class="footer">
         <div class="container footer__inner">
           <div class="footer__about">
@@ -313,7 +312,6 @@
         <p class="footer__word" aria-hidden="true" data-text="brand.name"></p>
         <div class="container footer__bottom">
           <p>© <span data-year></span> <span data-text="footer.copyright"></span></p>
-          <!-- Заглушка политики конфиденциальности -->
           <a href="privacy.html" data-text="footer.privacy"></a>
         </div>
       </footer>
