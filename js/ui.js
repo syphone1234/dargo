@@ -618,7 +618,7 @@
      5. Коробка на главной.
         Наведение — крышка приподнимается. Клик — РАСПАКОВКА: экран темнеет,
         крышка улетает, стенки раскладываются, коробка выезжает в центр и растёт.
-        Наведение на отделение — его высвечивают «прожекторы снизу» (scene.js),
+        Наведение на отделение — его подсвечивает снизу цветной свет (scene.js),
         а слева вверху появляется текст о нём: название пишется «пером»
         (penSvg / penPlay), описание проявляется по буквам.
         На телефоне: первое касание — подсветить и рассказать, второе — открыть.
@@ -772,7 +772,7 @@
     var isOpen = root.classList.contains('is-unboxed'), readyTimer = 0;
     if (isOpen) {
       panel.setAttribute('aria-hidden', 'false');
-      if (meta) meta.setAttribute('content', '#140F0C');
+      if (meta) meta.setAttribute('content', '#080605');
       var saved = null;
       try { saved = JSON.parse(sessionStorage.getItem('dargo-home') || 'null'); } catch (e) { saved = null; }
       var slot = saved && typeof saved.slot === 'number' && saved.slot < ids.length ? saved.slot : -1;
@@ -818,7 +818,7 @@
       var dur = scene() && scene().unbox ? scene().unbox(true) : 0;
       root.classList.add('is-unboxed');
       panel.setAttribute('aria-hidden', 'false');
-      if (meta) meta.setAttribute('content', '#140F0C');
+      if (meta) meta.setAttribute('content', '#080605');
       // Коробка живёт в первом экране: если страницу чуть прокрутили — возвращаемся наверх
       var l = lenis();
       if (window.scrollY > 0) {

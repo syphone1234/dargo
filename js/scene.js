@@ -17,8 +17,10 @@
 
    Распаковка (клик по коробке, ui.js → initBox):
    экран темнеет, крышка улетает, стенки раскладываются, коробка выезжает
-   в центр и растёт. Наведение на отделение — «прожекторы снизу»: два луча
-   и настоящий направленный свет, соседние отделения приглушаются.
+   в центр и растёт; свет гаснет — коробка едва различима. Наведение на
+   отделение — подсветка снизу, как у машины: отделение проявляется,
+   приподнимается и «парит» над неоновым дном, по краям открывается
+   светящаяся щель, цветной свет ложится на перегородки и раскрытые стенки.
    Над каждым отделением scene.js ставит ссылку [data-slot] — клик ведёт
    на страницу подборки.
 
@@ -269,7 +271,8 @@
   // обивка «выгорает» до белого
   var LINING = new THREE.Color(SC.lining || '#9F92B3');
   var liningMat = new THREE.MeshStandardMaterial({ color: LINING.clone(), roughness: 0.9, envMapIntensity: 0.4 });
-  var trayMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(SC.tray || '#BFA57D'), roughness: 0.55, metalness: 0.12, envMapIntensity: 0.6 });
+  var TRAY = new THREE.Color(SC.tray || '#BFA57D');
+  var trayMat = new THREE.MeshStandardMaterial({ color: TRAY.clone(), roughness: 0.55, metalness: 0.12, envMapIntensity: 0.6 });
   var foilMat = K.mats.foil;   // золотое тиснение на передней стенке
 
   /* ------------------------------------------------------------------------
@@ -373,7 +376,7 @@
   /* ------------------------------------------------------------------------
      Начинка: перегородки, атласные подушечки и предметы в 4 отделениях.
      У каждого отделения СВОИ материалы — так при наведении одно отделение
-     высвечивается «прожекторами», а остальные приглушаются.
+     проявляется и подсвечивается снизу, а остальные остаются в темноте.
      Предметы отделения склеены максимум в 3 меша (меньше вызовов отрисовки):
      • matte — бумага, дерево, ткань, воск (цвет в вершинах);
      • gloss — керамика, металл, стекло (цвет в вершинах);
@@ -408,6 +411,10 @@
     return geo;
   }
 
+  // Подсветка снизу: у подушечки светится только кромка по низу —
+  // как светодиодная лента под машиной
+  var underTex = textTexture(128, 128, drawUnderglow);
+
   // Материалы отделений (одни и те же шейдеры — лишних переключений нет)
   var SATIN = new THREE.Color(SC.satin || '#D9CCB9');
   var slotMats = [0, 1, 2, 3].map(function () {
@@ -415,7 +422,7 @@
       matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, envMapIntensity: 0.7, emissive: 0x000000 }),
       gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.06, envMapIntensity: 1.25, emissive: 0x000000 }),
       pic: new THREE.MeshStandardMaterial({ map: atlasTex, roughness: 0.6, envMapIntensity: 0.5, emissive: 0x000000 }),
-      satin: new THREE.MeshStandardMaterial({ color: SATIN.clone(), roughness: 0.46, metalness: 0.06, envMapIntensity: 0.55, emissive: 0x000000 })
+      satin: new THREE.MeshStandardMaterial({ color: SATIN.clone(), roughness: 0.46, metalness: 0.06, envMapIntensity: 0.55, emissive: 0x000000, emissiveMap: underTex })
     };
   });
 
@@ -426,6 +433,14 @@
     var r2 = nx * nx + nz * nz;
     return Math.max(0, 0.17 * Math.pow(Math.max(0, edge), 0.3) - 0.075 * Math.exp(-r2 * 3.2));
   }
+  // Каждое отделение (подушка + вещи) — своя группа: при наведении она
+  // приподнимается целиком, а под ней загорается подсветка
+  var slotGroups = SLOTS.map(function (sl) {
+    var g = new THREE.Group();
+    g.position.set(sl.x, 0, sl.z);
+    interior.add(g);
+    return g;
+  });
   SLOTS.forEach(function (sl, k) {
     var geo = new THREE.PlaneGeometry(sl.w, sl.d, 26, 22);
     geo.rotateX(-Math.PI / 2);
@@ -438,8 +453,22 @@
       pa.setY(i, cushionH(nx, nz) + folds);
     }
     geo.computeVertexNormals();
-    geo.translate(sl.x, CUSHION_Y, sl.z);
-    interior.add(new THREE.Mesh(geo, slotMats[k].satin));
+    geo.translate(0, CUSHION_Y, 0);
+    slotGroups[k].add(new THREE.Mesh(geo, slotMats[k].satin));
+  });
+
+  // Неоновое дно отделения: спрятано под подушечкой. Когда отделение
+  // приподнимается и чуть сжимается, по краям открывается светящаяся щель —
+  // как подсветка под днищем машины
+  var glowFloorTex = textTexture(128, 128, drawGlowFloor);
+  var glowFloors = SLOTS.map(function (sl) {
+    var m = new THREE.Mesh(new THREE.PlaneGeometry(IN_W / 2 - 0.03, IN_D / 2 - 0.03),
+      new THREE.MeshBasicMaterial({ color: 0x000000, map: glowFloorTex, toneMapped: false }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(sl.x, G.BASE + 0.004, sl.z);
+    m.visible = false;
+    interior.add(m);
+    return m;
   });
 
   // Предметы строятся в своих единицах и ставятся в отделение с масштабом ITEM_S.
@@ -733,9 +762,9 @@
       parts[k].forEach(function (x) { x.dispose(); });
       grp.add(new THREE.Mesh(g, slotMats[i][k]));
     });
-    grp.position.set(SLOTS[i].x, SLOT_Y, SLOTS[i].z);
+    grp.position.set(0, SLOT_Y, 0);
     grp.scale.setScalar(ITEM_S);
-    interior.add(grp);
+    slotGroups[i].add(grp);
     slotItems.push(grp);
   });
 
@@ -749,73 +778,36 @@
   slotItems[3].add(flame);
 
   /* ------------------------------------------------------------------------
-     «Прожекторы снизу» для распаковки: настоящий направленный свет на
-     отделение под курсором + два видимых луча из-под коробки и огоньки
-     ламп. Всё живёт внутри коробки (gift), поэтому наклон и масштаб
-     коробки лучи повторяют сами. Свет перетекает между отделениями плавно.
-     Прожектор есть в сцене всегда (с яркостью 0): если добавлять его
-     по наведению, видеокарта пересобирала бы шейдеры — это заметный рывок.
+     Подсветка снизу (как у машины) для распаковки. Отделение под курсором:
+     • приподнимается, чуть сжимается и «парит» — по краям открывается
+       неоновое дно (glowFloors), как свет под днищем машины;
+     • нижняя кромка атласной подушечки ловит этот свет (emissiveMap);
+     • цветной свет у дна отделения (PointLight) ложится на перегородки
+       и на ближнюю раскрытую стенку — световое «пятно» вокруг.
+     Цвет у каждого отделения свой: data.js → scene.underglow.
+     Свет перетекает между отделениями плавно. Он есть в сцене всегда
+     (с яркостью 0): если добавлять его по наведению, видеокарта
+     пересобирала бы шейдеры — это заметный рывок.
      ------------------------------------------------------------------------ */
-  var spot = new THREE.SpotLight(0xffdcae, 0, 0, 0.3, 0.7, 1);
-  var spotTarget = new THREE.Object3D();
-  gift.add(spot);
-  gift.add(spotTarget);
-  spot.target = spotTarget;
+  var UNDERGLOW = (SC.underglow || ['#FF9A66', '#A6E3A0', '#FF8FB6', '#FFC46A']).map(function (c) { return new THREE.Color(c); });
+  var underLight = new THREE.PointLight(UNDERGLOW[0].getHex(), 0, 0, 1.3);
+  gift.add(underLight);
+  var glowAt = new THREE.Vector3(SLOTS[0].x, G.BASE + 0.06, SLOTS[0].z);
+  var glowColor = UNDERGLOW[0].clone();
+  var hlAll = 0;                       // 0…1 «подсветка включена»
+  var _aimGoal = new THREE.Vector3();
 
-  var beamMat = new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(0xffe2b4) }, uOpacity: { value: 0 } },
-    vertexShader: [
-      'varying float vAlong; varying vec3 vN; varying vec3 vV;',
-      'void main() {',
-      '  vAlong = uv.y;',
-      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
-      '  vN = normalize(normalMatrix * normal);',
-      '  vV = normalize(-mv.xyz);',
-      '  gl_Position = projectionMatrix * mv;',
-      '}'
-    ].join('\n'),
-    fragmentShader: [
-      'uniform vec3 uColor; uniform float uOpacity;',
-      'varying float vAlong; varying vec3 vN; varying vec3 vV;',
-      'void main() {',
-      // мягкий край (луч «объёмный»), гаснет у лампы и у цели
-      '  float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.7);',
-      '  float along = smoothstep(0.0, 0.25, vAlong) * (1.0 - smoothstep(0.78, 1.0, vAlong));',
-      '  gl_FragColor = vec4(uColor, uOpacity * edge * along);',
-      '}'
-    ].join('\n'),
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+  // В тёмной сцене гасим и отражения «студии» (иначе коробка светится сама по себе):
+  // запоминаем исходную силу отражений у всех материалов коробки
+  var envMats = [];
+  gift.traverse(function (o) {
+    var list = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    list.forEach(function (m) {
+      if (m.envMapIntensity == null || m === ribbonMat || envMats.some(function (e) { return e.m === m; })) return;
+      envMats.push({ m: m, base: m.envMapIntensity });
+    });
   });
-  var beamGeo = new THREE.CylinderGeometry(1, 0.1, 1, 28, 1, true);   // верх (+y) — у цели
-  var beams = [new THREE.Mesh(beamGeo, beamMat), new THREE.Mesh(beamGeo, beamMat)];
-  var lampTex = radialTexture('rgba(255,244,225,1)', 'rgba(255,200,140,0)');
-  var lamps = beams.map(function (bm) {
-    bm.frustumCulled = false;
-    bm.visible = false;
-    gift.add(bm);
-    var lamp = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: lampTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0
-    }));
-    lamp.scale.setScalar(0.36);
-    lamp.visible = false;
-    gift.add(lamp);
-    return lamp;
-  });
-  // Лампы стоят перед коробкой, чуть ниже дна; цель — центр отделения
-  var LAMPS = [new THREE.Vector3(-1.0, 0.45, G.D / 2 + 1.25), new THREE.Vector3(1.0, 0.45, G.D / 2 + 1.25)];
-  var spotAim = new THREE.Vector3(SLOTS[0].x, SLOT_Y + 0.12, SLOTS[0].z);
-  var hlAll = 0;                       // 0…1 «прожекторы включены»
-  var UP = new THREE.Vector3(0, 1, 0);
-  var _dir = new THREE.Vector3(), _aimGoal = new THREE.Vector3(), _dst = new THREE.Vector3();
-
-  // Луч от точки src к точке dst (в координатах коробки); ширина у цели — r
-  function placeBeam(mesh, src, dst, r) {
-    _dir.subVectors(dst, src);
-    var len = _dir.length();
-    mesh.position.addVectors(src, dst).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(UP, _dir.divideScalar(len));
-    mesh.scale.set(r, len, r);
-  }
+  var envDark = -1;
 
   var cardTex = textTexture(512, 330, drawCard);
   var card = new THREE.Mesh(
@@ -840,6 +832,7 @@
   // Тёплый свет изнутри — без PointLight (он дорогой для каждого пикселя):
   // атлас и открытка просто «светятся» через emissive
   var GLOW_COLOR = new THREE.Color(0xffc98a);
+  var _glowTmp = new THREE.Color();
 
   /* ------------------------------------------------------------------------
      Крышка: вращается вокруг заднего края (lidPivot)
@@ -1246,13 +1239,18 @@
     lidLining.visible = open > 0.005 || hover > 0.02;
     for (i = 0; i < 4; i++) linings[i].visible = inside;
 
-    // Тёмная сцена распаковки: заполняющий свет тише, контровой ярче —
-    // коробка как на сцене театра
+    // Тёмная сцена распаковки: свет почти гаснет, от коробки остаются
+    // лишь контуры — видно только то, что подсвечено снизу
     var dark = smooth01(0, 0.55, u);
-    hemi.intensity = 0.72 - dark * 0.44;
-    keyLight.intensity = 1.1 - dark * 0.4;
-    liningMat.color.copy(LINING).multiplyScalar(1 - dark * 0.3);
-    rim.intensity = 0.9 + dark * 0.5;
+    hemi.intensity = 0.72 - dark * 0.705;
+    keyLight.intensity = 1.1 - dark * 1.08;
+    rim.intensity = 0.9 - dark * 0.8;
+    liningMat.color.copy(LINING).multiplyScalar(1 - dark * 0.86);
+    trayMat.color.copy(TRAY).multiplyScalar(1 - dark * 0.45);
+    if (Math.abs(dark - envDark) > 0.002) {
+      envDark = dark;
+      for (i = 0; i < envMats.length; i++) envMats[i].m.envMapIntensity = envMats[i].base * (1 - dark * 0.96);
+    }
 
     // Предметы чуть «дышат»; подсвеченное отделение приподнимается
     var hlGoal = highlighted >= 0 && u > 0.5 ? 1 : 0;
@@ -1261,32 +1259,28 @@
     for (i = 0; i < slotItems.length; i++) {
       var hl = clamp(springHl[i].p, 0, 1.2);
       var it = slotItems[i];
-      it.position.y = SLOT_Y + uItems * 0.012 + hl * 0.09 + Math.sin(time * 1.3 + i * 1.7) * 0.006 * uItems * motion;
-      it.rotation.y = springHl[i].p * 0.08;
-      it.scale.setScalar(ITEM_S * (1 + hl * 0.04));
+      // подсвеченное отделение приподнимается целиком, чуть сжимается
+      // (по краям открывается светящаяся щель) и «парит»
+      slotGroups[i].position.y = hl * 0.2 + Math.sin(time * 2.2) * 0.012 * hl * motion;
+      slotGroups[i].scale.setScalar(1 - hl * 0.065);
+      it.position.y = SLOT_Y + uItems * 0.012 + hl * 0.04 + Math.sin(time * 1.3 + i * 1.7) * 0.006 * uItems * motion;
+      it.rotation.y = springHl[i].p * 0.06;
+      it.scale.setScalar(ITEM_S * (1 + hl * 0.05));
     }
 
-    // Прожекторы снизу: свет плавно «перетекает» к отделению под курсором
+    // Подсветка снизу: свет плавно «перетекает» к отделению под курсором и меняет цвет
     if (highlighted >= 0 && SLOTS[highlighted]) {
-      _aimGoal.set(SLOTS[highlighted].x, SLOT_Y + 0.14, SLOTS[highlighted].z);
-      activity += spotAim.distanceTo(_aimGoal);
-      spotAim.lerp(_aimGoal, 1 - Math.exp(-dt * 8));
+      _aimGoal.set(SLOTS[highlighted].x, G.BASE + 0.06, SLOTS[highlighted].z);
+      activity += glowAt.distanceTo(_aimGoal);
+      var kAim = 1 - Math.exp(-dt * 9);
+      glowAt.lerp(_aimGoal, kAim);
+      glowColor.lerp(UNDERGLOW[highlighted % UNDERGLOW.length], kAim);
     }
-    var beamOn = hlAll * uItems;
-    spot.intensity = beamOn * 1.55;
-    spot.position.set(spotAim.x * 0.4, 1.9, G.D / 2 + 1.2);
-    spotTarget.position.copy(spotAim);
-    beamMat.uniforms.uOpacity.value = beamOn * 0.3;
-    for (i = 0; i < 2; i++) {
-      var showBeam = beamOn > 0.004;
-      beams[i].visible = lamps[i].visible = showBeam;
-      if (!showBeam) continue;
-      _dst.copy(spotAim);
-      _dst.x += i ? 0.12 : -0.12;
-      placeBeam(beams[i], LAMPS[i], _dst, 0.42);
-      lamps[i].position.copy(LAMPS[i]);
-      lamps[i].material.opacity = beamOn * (0.72 + Math.sin(time * 3 + i * 2) * 0.05);
-    }
+    var glowOn = hlAll * uItems;
+    underLight.position.copy(glowAt);
+    underLight.color.copy(glowColor);
+    underLight.intensity = glowOn * (5 + Math.sin(time * 2.2) * 0.25);
+    underLight.distance = 1.05 * stage.scale.x;   // свет у дна отделения, на перегородках и ближней раскрытой стенке
 
     // Огонёк свечи мерцает
     var fl = 1 + Math.sin(time * 13) * 0.08 + Math.sin(time * 7.3 + 1) * 0.06;
@@ -1301,31 +1295,39 @@
     // Свет изнутри
     var glow = Math.max(S.glow, hover * 0.42 * (1 - u), uItems * 0.5);
     glowSprite.visible = glow > 0.01;
-    glowSprite.material.opacity = Math.min(1, glow) * 0.7 * (1 - uPose * 0.85);
+    glowSprite.material.opacity = Math.min(1, glow) * 0.7 * (1 - uPose);
     glowSprite.scale.setScalar(2.4 + glow * 1.3);
     var em = Math.min(1, glow);
     card.material.emissive.copy(GLOW_COLOR).multiplyScalar(em * 0.18);
 
-    // Отделения: под курсором «теплеет», остальные в тёмной сцене приглушаются
+    // Отделения: в темноте едва различимы; под курсором отделение проявляется
+    // (его материалы «ловят» больше света), остальные уходят в тень ещё глубже
     for (i = 0; i < 4; i++) {
       var hk = clamp(springHl[i].p, 0, 1);
-      var f = 1 - 0.5 * hlAll * dark * (1 - hk);
+      // dim — едва различимо в темноте, 8 — «проявленное» отделение
+      var dim = 1 - dark * (0.75 + 0.12 * hlAll * (1 - hk));
+      var f = dim + (8 - dim) * hk * dark;
+      var gf = glowFloors[i];
+      gf.visible = hk * uItems > 0.003;
+      gf.material.color.copy(UNDERGLOW[i % UNDERGLOW.length]).multiplyScalar(hk * uItems * (1 + Math.sin(time * 2.2) * 0.04));
       var m = slotMats[i];
       m.matte.color.setScalar(f);
       m.gloss.color.setScalar(f);
       m.pic.color.setScalar(f);
       m.satin.color.copy(SATIN).multiplyScalar(f);
-      m.matte.emissive.copy(GLOW_COLOR).multiplyScalar(hk * 0.05);
-      m.gloss.emissive.copy(GLOW_COLOR).multiplyScalar(hk * 0.04);
-      m.pic.emissive.copy(GLOW_COLOR).multiplyScalar(hk * 0.05);
-      m.satin.emissive.copy(GLOW_COLOR).multiplyScalar(em * 0.08 * (1 - dark * 0.6) + hk * 0.1);
+      m.matte.emissive.copy(UNDERGLOW[i % UNDERGLOW.length]).multiplyScalar(hk * 0.05 * uItems);
+      m.gloss.emissive.copy(UNDERGLOW[i % UNDERGLOW.length]).multiplyScalar(hk * 0.04 * uItems);
+      m.pic.emissive.setScalar(hk * 0.04 * uItems);
+      // кромка подушки горит цветом отделения (форму свечения задаёт emissiveMap)
+      m.satin.emissive.copy(UNDERGLOW[i % UNDERGLOW.length]).multiplyScalar(hk * 0.7 * uItems)
+        .add(_glowTmp.copy(GLOW_COLOR).multiplyScalar(em * 0.08 * (1 - dark)));
     }
 
     // Блик за курсором: при наведении ярче — матовая бумага чуть «оживает»,
     // атлас ленты и золото переливаются
     sheen.position.set(pointer.x * 7, 2.5 - pointer.y * 4, 7);
-    sheen.intensity = 0.24 + hoverPos * 0.3 + Math.min(0.15, Math.abs(springX.v) * 0.03);
-    ribbonMat.envMapIntensity = 0.55 + hoverPos * 0.2;
+    sheen.intensity = (0.24 + hoverPos * 0.3 + Math.min(0.15, Math.abs(springX.v) * 0.03)) * (1 - dark * 0.75);
+    ribbonMat.envMapIntensity = (0.55 + hoverPos * 0.2) * (1 - dark * 0.9);
     boxMat.roughness = 0.7 - hoverPos * 0.06;
 
     // Цвета коробки и ленты по палитрам
@@ -1355,7 +1357,7 @@
         pa[i * 3 + 2] = d.z;
       }
       dust.geometry.attributes.position.needsUpdate = true;
-      dust.material.opacity = Math.min(1, 0.55 + Math.min(1, glow) * 0.35 + dark * 0.15);
+      dust.material.opacity = (0.55 + Math.min(1, glow) * 0.35) * (1 - dark * 0.45);
     }
 
     // Камера: при переходе «влетает» сверху в коробку или в выбранное отделение
@@ -1526,7 +1528,7 @@
   // коробки, наведения или распаковки (короткие «замирания»).
   // Экран в это время закрыт прелоадером или шторкой.
   function warmUp() {
-    var objs = [giftSpin, interior, card, glowSprite, lidLining, flame].concat(linings, beams, lamps);
+    var objs = [giftSpin, interior, card, glowSprite, lidLining, flame].concat(linings);
     var was = objs.map(function (o) { return o.visible; });
     objs.forEach(function (o) { o.visible = true; });
     var op = glowSprite.material.opacity;
@@ -1735,6 +1737,40 @@
       g.fillText('СВЕЧА · №07', 0, s * 0.86);
       g.restore();
     }
+  }
+
+  // Подсветка снизу для подушечки: середина тёмная, по краю — яркая
+  // «светодиодная лента» (рисуется по пикселям, один раз)
+  function drawUnderglow(g, w, h) {
+    var img = g.createImageData(w, h), d = img.data;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var nx = (x + 0.5) / w * 2 - 1, ny = (y + 0.5) / h * 2 - 1;
+        var r = Math.pow(Math.pow(Math.abs(nx), 6) + Math.pow(Math.abs(ny), 6), 1 / 6);   // скруглённый квадрат
+        var t = clamp((r - 0.74) / 0.22, 0, 1);
+        var v = t * t * (3 - 2 * t);
+        var c = Math.round(255 * v), k = (y * w + x) * 4;
+        d[k] = d[k + 1] = d[k + 2] = c;
+        d[k + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }
+
+  // Неоновое дно: ярче всего у кромки подушечки, к перегородкам свет мягко гаснет
+  function drawGlowFloor(g, w, h) {
+    var img = g.createImageData(w, h), d = img.data;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var nx = (x + 0.5) / w * 2 - 1, ny = (y + 0.5) / h * 2 - 1;
+        var r = Math.pow(Math.pow(Math.abs(nx), 6) + Math.pow(Math.abs(ny), 6), 1 / 6);
+        var t = clamp((r - 0.86) / 0.14, 0, 1);
+        var c = Math.round(255 * (1 - 0.6 * t * t * (3 - 2 * t))), k = (y * w + x) * 4;
+        d[k] = d[k + 1] = d[k + 2] = c;
+        d[k + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
   }
 
   // Открытка: кремовая бумага, золотая рамка, надпись

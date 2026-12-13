@@ -630,14 +630,14 @@ main { position: relative; z-index: 2; }
 .is-unboxed .hero__hint, .is-unboxed .hero__box-hint, .is-unboxed .box-hit { visibility: hidden; pointer-events: none; }
 html.is-unboxed { overflow: hidden; }
 
-/* Тёмная сцена: тёплый тёмный фон с мягким пятном света под коробкой.
-   Плавно проявляется — анимируется только opacity (дёшево для видеокарты) */
+/* Тёмная сцена: почти чёрный тёплый фон — коробка едва видна, пока на отделение
+   не навели подсветку. Плавно проявляется — анимируется только opacity (дёшево) */
 .stage-dark {
   position: fixed; inset: 0; z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(ellipse 46% 50% at 56% 54%, rgba(132, 92, 60, .34), rgba(132, 92, 60, 0) 72%),
-    radial-gradient(ellipse 110% 85% at 50% 48%, #221914 0%, #140F0C 62%, #0D0A08 100%);
+    radial-gradient(ellipse 40% 45% at 57% 54%, rgba(96, 66, 44, .14), rgba(96, 66, 44, 0) 72%),
+    radial-gradient(ellipse 110% 85% at 50% 48%, #0E0A08 0%, #080605 62%, #040303 100%);
   opacity: 0; visibility: hidden;
   transition: opacity 1.25s var(--ease-in-out) .2s, visibility 0s linear 1.5s;
 }
@@ -645,8 +645,8 @@ html.is-unboxed { overflow: hidden; }
 @media (max-aspect-ratio: 9/10) {
   .stage-dark {
     background:
-      radial-gradient(ellipse 70% 40% at 50% 60%, rgba(132, 92, 60, .34), rgba(132, 92, 60, 0) 72%),
-      radial-gradient(ellipse 120% 90% at 50% 55%, #221914 0%, #140F0C 62%, #0D0A08 100%);
+      radial-gradient(ellipse 70% 40% at 50% 60%, rgba(96, 66, 44, .14), rgba(96, 66, 44, 0) 72%),
+      radial-gradient(ellipse 120% 90% at 50% 55%, #0E0A08 0%, #080605 62%, #040303 100%);
   }
 }
 
