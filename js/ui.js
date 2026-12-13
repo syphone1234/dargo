@@ -423,15 +423,15 @@
     var label = $('.cursor__label', cursor);
     var defaultLabel = get(D, 'ui.cursorOpen') || 'Открыть';
 
-    var ringX = gsap.quickTo(ring, 'x', { duration: 0.55, ease: 'power3.out' });
-    var ringY = gsap.quickTo(ring, 'y', { duration: 0.55, ease: 'power3.out' });
-    var dotX = gsap.quickTo(dot, 'x', { duration: 0.12, ease: 'power2.out' });
-    var dotY = gsap.quickTo(dot, 'y', { duration: 0.12, ease: 'power2.out' });
+    // Точка — мгновенно (без твина), кольцо — короткий «хвост».
+    // Раньше кольцо догоняло ~0.5 с, и курсор ощущался «ватным».
+    var ringX = gsap.quickTo(ring, 'x', { duration: 0.16, ease: 'power2.out' });
+    var ringY = gsap.quickTo(ring, 'y', { duration: 0.16, ease: 'power2.out' });
 
     window.addEventListener('pointermove', function (e) {
       if (e.pointerType !== 'mouse') return;
+      dot.style.transform = 'translate3d(' + e.clientX + 'px,' + e.clientY + 'px,0)';
       ringX(e.clientX); ringY(e.clientY);
-      dotX(e.clientX); dotY(e.clientY);
       cursor.classList.add('is-visible');
     }, { passive: true });
 

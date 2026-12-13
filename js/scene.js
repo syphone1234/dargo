@@ -98,8 +98,11 @@
   var Q = {
     // На плотных экранах (Retina, 150 %+) хватает 1.5 без сглаживания;
     // на обычных — родная плотность со сглаживанием краёв.
-    dpr: Math.min(deviceDpr, low ? 1 : high ? 2 : 1.5),
-    aa: !low && (high || (!isMobile && deviceDpr < 1.5)),
+    // 1.25 вместо 1.5: на ноутбуках с масштабом 125–150 % это −30 % пикселей,
+    // а на глаз разницы почти нет (коробка матовая, края мягкие)
+    dpr: Math.min(deviceDpr, low ? 1 : high ? 2 : 1.25),
+    // MSAA — только на обычных экранах 1x, где без него видна «лесенка»
+    aa: !low && (high || (!isMobile && deviceDpr < 1.2)),
     dust: (SC.dust === false || reduced || low) ? 0 : (isMobile ? 16 : 40),
     segs: (isMobile || low) ? 36 : 64,     // сегменты лент банта
     tex: (isMobile || low) ? 256 : 512     // размер процедурных текстур
@@ -158,9 +161,9 @@
   /* ------------------------------------------------------------------------
      Свет: мягкий, тёплый, без теней (тени «нарисованы» текстурами)
      ------------------------------------------------------------------------ */
-  scene.add(new THREE.HemisphereLight(0xfff2e2, 0x6e5446, 0.8));
+  scene.add(new THREE.HemisphereLight(0xfff2e2, 0x6e5446, 0.72));
 
-  var key = new THREE.DirectionalLight(0xfff1e0, 1.25);
+  var key = new THREE.DirectionalLight(0xfff1e0, 1.1);
   key.position.set(4, 6, 6);
   scene.add(key);
 
@@ -168,9 +171,12 @@
   rim.position.set(-6, 3, -5);
   scene.add(rim);
 
-  var fill = new THREE.DirectionalLight(0xffe9d6, 0.35);
-  fill.position.set(-5, 1, 6);
-  scene.add(fill);
+  // «Блик»: источник ездит за курсором, поэтому по атласу ленты, золоту
+  // и сатиновой крышке скользит мягкий отблеск. Заменяет прежний fill-свет —
+  // число источников то же, а взаимодействие выглядит «дороже».
+  var sheen = new THREE.DirectionalLight(0xfff4e6, 0.3);
+  sheen.position.set(-3, 2, 7);
+  scene.add(sheen);
 
   /* ------------------------------------------------------------------------
      Иерархия:
@@ -221,16 +227,16 @@
   var lidMat = new THREE.MeshStandardMaterial({
     color: boxPalette[0].clone(),
     map: paperTexture(false),
-    roughness: 0.78,
+    roughness: 0.62,           // сатиновая бумага: блик мягкий, но заметный
     metalness: 0,
-    envMapIntensity: 0.6
+    envMapIntensity: 0.75
   });
   // Атлас: небольшой металлик + отражения студии дают мягкий блеск
   var ribbonMat = new THREE.MeshStandardMaterial({
     color: ribbonPalette[0].clone(),
-    roughness: 0.36,
-    metalness: 0.22,
-    envMapIntensity: 0.8,
+    roughness: 0.32,
+    metalness: 0.26,
+    envMapIntensity: 0.85,
     side: THREE.DoubleSide
   });
   // Золотое тиснение: металл, форма букв — из альфа-канала текстуры
@@ -414,7 +420,7 @@
       pa.setY(i, Math.max(0, y));
     }
     geo.computeVertexNormals();
-    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#A88F6E', roughness: 1, envMapIntensity: 0.3 }));
+    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#A88F6E', roughness: 1, envMapIntensity: 0.3, emissive: 0x000000 }));
     m.position.y = G.H + 0.008;
     m.visible = false;
     return m;
@@ -424,7 +430,7 @@
   var cardTex = textTexture(512, 330, drawCard);
   var card = new THREE.Mesh(
     new THREE.PlaneGeometry(0.95, 0.61),
-    new THREE.MeshStandardMaterial({ map: cardTex, roughness: 0.85, side: THREE.DoubleSide })
+    new THREE.MeshStandardMaterial({ map: cardTex, roughness: 0.85, side: THREE.DoubleSide, emissive: 0x000000 })
   );
   card.rotation.x = -0.22;
   card.position.set(0, G.H - 0.42, 0.18);
@@ -441,9 +447,9 @@
   glowSprite.position.y = G.H + 0.45;
   gift.add(glowSprite);
 
-  var glowLight = new THREE.PointLight(0xffd08a, 0, 5, 1.5);
-  glowLight.position.y = G.H + 0.45;
-  gift.add(glowLight);
+  // Тёплый свет изнутри — без PointLight (он дорогой для каждого пикселя):
+  // бумага и открытка просто «светятся» через emissive
+  var GLOW_COLOR = new THREE.Color(0xffc98a);
 
   /* ------------------------------------------------------------------------
      Крышка: вращается вокруг заднего края (lidPivot)
@@ -513,10 +519,10 @@
 
   // Классический двойной бант: [поворот вокруг Y, масштаб, подъём, перекат]
   [
-    [0, 0.8, 0.2, 0.2],
-    [Math.PI, 0.8, 0.2, -0.2],
-    [0.3, 0.56, 0.62, 0.4],
-    [Math.PI + 0.3, 0.56, 0.62, -0.4]
+    [0, 0.9, 0.2, 0.2],
+    [Math.PI, 0.9, 0.2, -0.2],
+    [0.3, 0.64, 0.62, 0.4],
+    [Math.PI + 0.3, 0.64, 0.62, -0.4]
   ].forEach(function (l) {
     ribbonParts.push(transformed(petalGeo, l[0], new THREE.Euler(l[3], 0, l[2], 'ZYX'), l[1], new THREE.Vector3(0, BOW_Y, 0)));
   });
@@ -608,6 +614,7 @@
      ------------------------------------------------------------------------ */
   var pointer = { x: 0, y: 0, tx: 0, ty: 0 };
   var hover = 0, hoverTarget = 0;
+  var springX = { p: 0, v: 0 }, springY = { p: 0, v: 0 }, springH = { p: 0, v: 0 };
   var spinVel = 0, spinExtra = 0;
   var opening = false;
   var tapTimer = 0;
@@ -804,18 +811,33 @@
     return out.copy(pal[i0]).lerp(pal[i1], m - i0);
   }
 
+  // Пружина с затуханием: значение догоняет цель со скоростью, чуть
+  // «перелетает» и мягко оседает. Несколько эффектов на пружинах (наклон,
+  // крышка, блик, свечение) складываются в одно плавное, «жидкое» движение.
+  function spring(o, target, stiff, damp, dt) {
+    o.v += ((target - o.p) * stiff - o.v * damp) * dt;
+    o.p += o.v * dt;
+  }
+
   function update(dt) {
-    var kPointer = 1 - Math.exp(-dt * 3);
     var kParam = 1 - Math.exp(-dt * 7);
-    var kHover = 1 - Math.exp(-dt * 5);
     var motion = reduced ? 0.2 : 1;
 
-    pointer.x += (pointer.tx - pointer.x) * kPointer;
-    pointer.y += (pointer.ty - pointer.y) * kPointer;
-    hover += (hoverTarget - hover) * kHover;
+    // Шаг пружин дробим, чтобы при редких кадрах (30 к/с) они не «разносило»
+    var steps = dt > 0.02 ? 2 : 1, h = dt / steps;
+    for (var st = 0; st < steps; st++) {
+      spring(springX, pointer.tx, 26, 8.5, h);
+      spring(springY, pointer.ty, 26, 8.5, h);
+      spring(springH, hoverTarget, 38, 9, h);
+    }
+    pointer.x = springX.p;
+    pointer.y = springY.p;
+    hover = clamp(springH.p, -0.05, 1.1);
+    var hoverPos = Math.max(0, hover);
 
     // Мягко догоняем значения из скролла (scrub уже сглажен — это «довесок» инерции)
     var activity = Math.abs(pointer.tx - pointer.x) + Math.abs(pointer.ty - pointer.y) +
+      Math.abs(springX.v) + Math.abs(springY.v) + Math.abs(springH.v) +
       Math.abs(hoverTarget - hover) + Math.abs(spinVel) * 0.2 + params.zoom;
     for (var key in params) {
       activity += Math.abs(params[key] - smooth[key]);
@@ -862,7 +884,16 @@
     glowSprite.visible = glow > 0.01;
     glowSprite.material.opacity = Math.min(1, glow) * 0.7;
     glowSprite.scale.setScalar(2.4 + glow * 1.3);
-    glowLight.intensity = glow * 0.9;
+    var em = Math.min(1, glow);
+    tissue.material.emissive.copy(GLOW_COLOR).multiplyScalar(em * 0.32);
+    card.material.emissive.copy(GLOW_COLOR).multiplyScalar(em * 0.18);
+
+    // Блик за курсором: при наведении ярче — матовая крышка «оживает»,
+    // атлас ленты и золото переливаются
+    sheen.position.set(pointer.x * 7, 2.5 - pointer.y * 4, 7);
+    sheen.intensity = 0.22 + hoverPos * 0.3 + Math.min(0.15, Math.abs(springX.v) * 0.03);
+    ribbonMat.envMapIntensity = 0.85 + hoverPos * 0.2;
+    lidMat.roughness = 0.62 - hoverPos * 0.08;
 
     // Цвета коробки и ленты по палитрам
     mixPalette(boxPalette, S.boxMix, tmpColor);
