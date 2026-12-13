@@ -9,11 +9,16 @@
    • внутри: бумага тишью, открытка и тёплое свечение;
    • золотая пыль в свете (Points, один вызов отрисовки).
 
-   Оптимизация (было ~60 вызовов отрисовки, стало ~9):
-   • нет теней в реальном времени — мягкая тень «нарисована» текстурами;
-   • только MeshStandardMaterial, без дорогих physical-эффектов;
-   • pixelRatio ≤ 1.75 и автоматическое снижение, если FPS проседает;
+   Оптимизация:
+   • ~9 вызовов отрисовки; нет теней в реальном времени — тень «нарисована»;
+   • холст размером только с область коробки (а не весь экран);
+   • шейдеры и текстуры «прогреваются» заранее, пока виден прелоадер,
+     поэтому нет рывков при появлении, наведении и открытии коробки;
+   • в покое коробка перерисовывается 30 раз в секунду, в движении — 60;
+   • автоматическое снижение качества, если FPS проседает;
+   • программная графика (без видеокарты) → вместо 3D статичная картинка;
    • рендер на паузе, когда вкладка скрыта или сцену закрыл контент.
+   Проверка: index.html?fps — счётчик кадров; index.html?no3d — без 3D.
 
    Наружу: window.DargoScene
      .params            — числа, которые анимирует scroll.js (spin, lidOpen, boxMix…)
@@ -82,14 +87,22 @@
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var quality = SC.quality || 'auto';
   var low = quality === 'low';
+  var high = quality === 'high';
   var deviceDpr = window.devicePixelRatio || 1;
+  var search = window.location.search;
+  var forced = /[?&]force3d\b/.test(search);   // 3D даже на программной графике (для тестов)
+
+  // 3D выключено вручную: data.js → scene.quality: 'off' или адрес index.html?no3d
+  if (quality === 'off' || /[?&]no3d\b/.test(search)) { fail(); return; }
 
   var Q = {
-    dpr: Math.min(deviceDpr, low ? 1 : quality === 'high' ? 2 : (isMobile ? 1.5 : 1.75)),
+    // На плотных экранах (Retina, 150 %+) хватает 1.5 без сглаживания;
+    // на обычных — родная плотность со сглаживанием краёв.
+    dpr: Math.min(deviceDpr, low ? 1 : high ? 2 : 1.5),
+    aa: !low && (high || (!isMobile && deviceDpr < 1.5)),
     dust: (SC.dust === false || reduced || low) ? 0 : (isMobile ? 16 : 40),
     segs: (isMobile || low) ? 36 : 64,     // сегменты лент банта
-    tex: (isMobile || low) ? 256 : 512,    // размер процедурных текстур
-    aa: !isMobile && !low
+    tex: (isMobile || low) ? 256 : 512     // размер процедурных текстур
   };
 
   /* ------------------------------------------------------------------------
@@ -105,6 +118,27 @@
       powerPreference: 'high-performance'
     });
   } catch (e) { fail(); return; }
+
+  // Какая графика? Если программная (без видеокарты) — 3D будет тормозить всегда,
+  // поэтому показываем статичную картинку коробки (см. .no-webgl в style.css)
+  var gpu = detectGpu(renderer.getContext());
+  if (!forced && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(gpu)) {
+    renderer.dispose();
+    if (renderer.forceContextLoss) renderer.forceContextLoss();
+    fail();
+    return;
+  }
+
+  function detectGpu(gl) {
+    try {
+      var name = String(gl.getParameter(gl.RENDERER) || '');
+      if (!name || /webkit webgl/i.test(name)) {
+        var ext = gl.getExtension('WEBGL_debug_renderer_info');
+        if (ext) name = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || name);
+      }
+      return name;
+    } catch (e) { return ''; }
+  }
 
   renderer.setPixelRatio(Q.dpr);
   renderer.setClearColor(0x000000, 0);
@@ -622,13 +656,27 @@
      Раскладка под экран
      ------------------------------------------------------------------------ */
   var view = { w: 1, h: 1, baseX: 0, baseY: 0, baseS: 1 };
+  // Область экрана, где реально рисуется 3D (в CSS-пикселях).
+  // Камера смотрит на весь экран, но холст покрывает только эту часть
+  // (camera.setViewOffset) — пикселей на каждый кадр в ~2 раза меньше.
+  var region = { x: 0, y: 0, w: 1, h: 1 };
   var hitEl = document.querySelector('[data-box-hit]');
   var hitFrame = 0;
+  var hitSize = { w: 0, h: 0 };
 
   function resize() {
     var w = window.innerWidth, h = window.innerHeight;
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
+    if (w / h < 0.9) {
+      region.x = 0; region.y = 0; region.w = w; region.h = Math.ceil(h * 0.64);   // телефон: верх экрана
+    } else {
+      region.x = Math.floor(w * 0.4); region.y = 0; region.w = w - region.x; region.h = h; // справа
+    }
+    canvas.style.left = region.x + 'px';
+    canvas.style.top = region.y + 'px';
+    canvas.style.width = region.w + 'px';
+    canvas.style.height = region.h + 'px';
+    renderer.setSize(region.w, region.h, false);
+    camera.setViewOffset(w, h, region.x, region.y, region.w, region.h); // ставит aspect = w / h
     camera.updateProjectionMatrix();
 
     var dist = CAM.length();
@@ -658,24 +706,31 @@
   function positionHit() {
     if (!hitEl) return;
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    var w = window.innerWidth, h = window.innerHeight;
     var b = restBox;
     giftSpin.updateMatrixWorld(true);
     for (var i = 0; i < 8; i++) {
       corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z);
       corner.applyMatrix4(giftSpin.matrixWorld).project(camera);
-      var sx = (corner.x + 1) / 2 * w, sy = (1 - corner.y) / 2 * h;
+      var sx = toScreenX(corner.x), sy = toScreenY(corner.y);
       if (sx < minX) minX = sx;
       if (sx > maxX) maxX = sx;
       if (sy < minY) minY = sy;
       if (sy > maxY) maxY = sy;
     }
     var pad = (maxX - minX) * 0.04;
-    hitEl.style.left = (minX - pad).toFixed(1) + 'px';
-    hitEl.style.top = (minY - pad).toFixed(1) + 'px';
-    hitEl.style.width = (maxX - minX + pad * 2).toFixed(1) + 'px';
-    hitEl.style.height = (maxY - minY + pad * 2).toFixed(1) + 'px';
+    var bw = Math.round(maxX - minX + pad * 2), bh = Math.round(maxY - minY + pad * 2);
+    // Сдвиг — через transform (без пересчёта раскладки страницы); размер — только если изменился
+    hitEl.style.transform = 'translate3d(' + (minX - pad).toFixed(1) + 'px,' + (minY - pad).toFixed(1) + 'px,0)';
+    if (Math.abs(bw - hitSize.w) > 2 || Math.abs(bh - hitSize.h) > 2) {
+      hitSize.w = bw; hitSize.h = bh;
+      hitEl.style.width = bw + 'px';
+      hitEl.style.height = bh + 'px';
+    }
   }
+
+  // Из координат камеры (−1…1 внутри области холста) — в пиксели окна
+  function toScreenX(ndcX) { return region.x + (ndcX + 1) / 2 * region.w; }
+  function toScreenY(ndcY) { return region.y + (1 - ndcY) / 2 * region.h; }
 
   /* ------------------------------------------------------------------------
      Цикл анимации
@@ -692,29 +747,53 @@
   var camTarget = new THREE.Vector3();
   var lookTarget = new THREE.Vector3();
 
-  // Контроль FPS: если тормозит — снижаем pixelRatio, затем выключаем пыль
-  var perf = { frames: 0, acc: 0, dpr: Q.dpr, strikes: 0 };
+  /* Контроль FPS. Если кадров стабильно меньше 50, ступенчато упрощаем:
+     плотность пикселей ↓ → выключить пыль → рисовать 3D через кадр → ещё ниже плотность.
+     Замер начинается через 2.5 с после открытия страницы (загрузка не считается). */
+  var perf = { frames: 0, acc: 0, bad: 0, level: 0, armed: false, dpr: Q.dpr, half: false };
+  var frameNo = 0;
+
+  function degrade() {
+    perf.level++;
+    if (perf.dpr > 1.01) {
+      perf.dpr = Math.max(1, perf.dpr - 0.25);
+      renderer.setPixelRatio(perf.dpr);
+    } else if (dust && dust.visible) {
+      dust.visible = false;
+    } else if (!perf.half) {
+      perf.half = true;
+    } else if (perf.dpr > 0.8) {
+      perf.dpr = 0.8;
+      renderer.setPixelRatio(perf.dpr);
+    } else {
+      perf.level--; // упрощать больше нечего
+    }
+  }
+
+  function armPerf() { setTimeout(function () { perf.armed = true; perf.frames = 0; perf.acc = 0; }, 2500); }
+  if (window.DARGO_READY) armPerf(); else window.addEventListener('dargo:ready', armPerf, { once: true });
 
   function tick() {
     rafId = requestAnimationFrame(tick);
-    var dt = Math.min(clock.getDelta(), 1 / 20);
+    var raw = clock.getDelta();
+    var dt = Math.min(raw, 1 / 20);
     time += dt;
-    update(dt);
-    render();
+    frameNo++;
+    var busy = update(dt);
+    // В покое (ничего не крутится и не листается) рисуем через кадр: 30 к/с
+    // для медленного парения незаметно, а видеокарта греется вдвое меньше.
+    if ((busy && !perf.half) || (frameNo & 1) === 0) render();
 
-    perf.frames++; perf.acc += dt;
-    if (perf.acc > 1.5) {
-      var fps = perf.frames / perf.acc;
-      if (fps < 48 && quality !== 'high') {
-        perf.strikes++;
-        if (perf.dpr > 1) {
-          perf.dpr = Math.max(1, perf.dpr - 0.25);
-          renderer.setPixelRatio(perf.dpr);
-        } else if (dust && perf.strikes > 3) {
-          dust.visible = false;
+    if (perf.armed && !high && !opening) {
+      perf.frames++; perf.acc += raw;
+      if (perf.acc >= 1) {
+        if (perf.frames / perf.acc < 50) {
+          if (++perf.bad >= 2) { degrade(); perf.bad = 0; }
+        } else {
+          perf.bad = 0;
         }
+        perf.frames = 0; perf.acc = 0;
       }
-      perf.frames = 0; perf.acc = 0;
     }
   }
 
@@ -736,7 +815,12 @@
     hover += (hoverTarget - hover) * kHover;
 
     // Мягко догоняем значения из скролла (scrub уже сглажен — это «довесок» инерции)
-    for (var key in params) smooth[key] += (params[key] - smooth[key]) * kParam;
+    var activity = Math.abs(pointer.tx - pointer.x) + Math.abs(pointer.ty - pointer.y) +
+      Math.abs(hoverTarget - hover) + Math.abs(spinVel) * 0.2 + params.zoom;
+    for (var key in params) {
+      activity += Math.abs(params[key] - smooth[key]);
+      smooth[key] += (params[key] - smooth[key]) * kParam;
+    }
     var S = smooth;
     var intro = params.intro;
     var z = params.zoom;           // без сглаживания: им управляет gsap
@@ -824,6 +908,8 @@
 
     // Зона наведения — раз в несколько кадров (дёшево: 8 точек)
     if (hitEl && (hitFrame++ % 8 === 0)) positionHit();
+
+    return activity > 0.002;
   }
 
   function render() { renderer.render(scene, camera); }
@@ -880,7 +966,7 @@
     boxTop.set(0, G.H, 0);
     gift.localToWorld(boxTop);
     var p = boxTop.clone().project(camera);
-    return { x: (p.x + 1) / 2 * window.innerWidth, y: (1 - p.y) / 2 * window.innerHeight };
+    return { x: toScreenX(p.x), y: toScreenY(p.y) };
   };
 
   // Сброс (например, вернулись на страницу кнопкой «Назад»)
@@ -899,14 +985,44 @@
     if (active) start(); else stop();
   };
   api.refresh = resize;
+  // Для счётчика ?fps: что и как сейчас рисуется
+  api.info = function () {
+    return {
+      gpu: gpu,
+      width: Math.round(region.w * perf.dpr),
+      height: Math.round(region.h * perf.dpr),
+      dpr: perf.dpr,
+      aa: Q.aa,
+      level: perf.level,
+      half: perf.half,
+      running: running
+    };
+  };
   api.ready = true;
 
   /* ------------------------------------------------------------------------
      Старт: компилируем шейдеры, рисуем первый кадр, ждём конца прелоадера
      ------------------------------------------------------------------------ */
   resize();
-  renderer.compile(scene, camera);
+  warmUp();
   start();
+
+  // Прогрев: один кадр со ВСЕМИ объектами видимыми. Видеокарта заранее собирает
+  // шейдеры и загружает текстуры — иначе это случилось бы в момент появления
+  // коробки, наведения или открытия крышки (короткие «замирания»).
+  // Экран в это время закрыт прелоадером или шторкой.
+  function warmUp() {
+    var objs = [giftSpin, tissue, card, glowSprite];
+    var was = objs.map(function (o) { return o.visible; });
+    objs.forEach(function (o) { o.visible = true; });
+    var op = glowSprite.material.opacity;
+    glowSprite.material.opacity = 0.001;
+    renderer.compile(scene, camera);
+    render();
+    objs.forEach(function (o, i) { o.visible = was[i]; });
+    glowSprite.material.opacity = op;
+    render();
+  }
 
   function playIntro() {
     if (window.gsap && !reduced) {

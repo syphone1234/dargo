@@ -574,12 +574,36 @@
     if (!/[?&]fps\b/.test(window.location.search)) return;
     var el = doc.createElement('div');
     el.className = 'fps';
+    el.innerHTML = '<b>— FPS</b><span></span><span></span>';
     doc.body.appendChild(el);
+    var lines = el.children;
     var frames = 0, last = performance.now();
+    var history = []; // последние 5 секунд (10 замеров по 0.5 с)
+
+    function shortGpu(name) {
+      // «ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)» → «Intel(R) UHD Graphics 620»
+      var m = /ANGLE \([^,]*,\s*([^,]+?)(?:\s+\(0x[0-9a-f]+\))?(?:\s+Direct3D[^,]*)?,/i.exec(name);
+      return (m ? m[1] : name).slice(0, 46);
+    }
+
     (function loop(now) {
       frames++;
       if (now - last >= 500) {
-        el.textContent = Math.round(frames * 1000 / (now - last)) + ' FPS';
+        var fps = Math.round(frames * 1000 / (now - last));
+        history.push(fps);
+        if (history.length > 10) history.shift();
+        lines[0].textContent = fps + ' FPS · мин. за 5 с: ' + Math.min.apply(null, history);
+        var sc = window.DargoScene;
+        var info = sc && sc.info ? sc.info() : null;
+        if (info) {
+          lines[1].textContent = '3D: ' + info.width + '×' + info.height + ' px · ' +
+            (info.aa ? 'сглаживание · ' : '') + 'уровень ' + info.level + (info.half ? ' (30 к/с)' : '') +
+            (info.running ? '' : ' · пауза');
+          lines[2].textContent = 'GPU: ' + (shortGpu(info.gpu) || 'неизвестно');
+        } else {
+          lines[1].textContent = sc ? '3D выключено → статичная картинка коробки' : 'На этой странице нет 3D';
+          lines[2].textContent = '';
+        }
         frames = 0; last = now;
       }
       requestAnimationFrame(loop);

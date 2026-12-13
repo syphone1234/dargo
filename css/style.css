@@ -82,8 +82,8 @@
   --cream-60: rgba(243, 236, 227, .62);
   --cream-15: rgba(243, 236, 227, .15);
 
-  /* Зерно бумаги: маленькая SVG-плитка (рисуется один раз и кэшируется) */
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .17 0 0 0 0 .12 0 0 0 0 .09 0 0 0 .55 -.2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.38'/%3E%3C/svg%3E");
+  /* Зерно бумаги: готовая плитка 128×128 (никаких фильтров — браузеру нечего пересчитывать) */
+  --grain: url('../img/grain.png');
 
   /* Шрифты с системными запасными */
   --font-display: 'Unbounded', 'Arial Black', 'Helvetica Neue', system-ui, sans-serif;
@@ -445,7 +445,8 @@ html.lenis, html.lenis body { height: auto; }
 }
 
 .scene {
-  position: fixed; inset: 0; z-index: 1;
+  /* размер и положение задаёт scene.js: холст покрывает только область коробки */
+  position: fixed; left: 0; top: 0; z-index: 1;
   width: 100%; height: 100%;
   pointer-events: none;
 }
@@ -515,15 +516,28 @@ main { position: relative; z-index: 2; }
   animation: ping 2.4s var(--ease-out) infinite;
 }
 @keyframes ping { 0% { transform: scale(.4); opacity: .9; } 80%, 100% { transform: scale(1.6); opacity: 0; } }
-.no-webgl .hero__box-hint { display: none; }
 
+/* Запасная коробка-картинка (если 3D выключено): та же коробка, отрисованная заранее.
+   Коробка в картинке: центр ≈ 49 % ширины и 47 % высоты; пропорции 1200×684. */
 .hero__fallback { display: none; }
 .no-webgl .hero__fallback {
-  display: block; position: absolute; left: 50%; top: calc(var(--header-h) * -0.2);
-  width: min(70vw, 320px); transform: translateX(-50%);
-  animation: float 6s ease-in-out infinite;
+  --fw: min(100vw, 560px);
+  display: block; position: absolute; z-index: 1;
+  left: 50%; top: calc(30vh - var(--fw) * .27); top: calc(30svh - var(--fw) * .27);
+  width: var(--fw);
+  transform: translateX(-50%);
 }
-@keyframes float { 50% { transform: translate(-50%, -12px); } }
+.hero__fallback-box { position: relative; display: block; transition: transform .9s var(--ease-out-4); }
+.hero__fallback-box::before { /* тёплое свечение при наведении */
+  content: ''; position: absolute; left: 22%; right: 22%; top: -14%; height: 70%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 228, 180, .9), rgba(255, 228, 180, 0));
+  opacity: 0; transition: opacity .8s var(--ease-out);
+}
+.hero__fallback img { position: relative; width: 100%; height: auto; animation: float 6s ease-in-out infinite; }
+.hero__fallback:hover .hero__fallback-box { transform: translateY(-10px) scale(1.025); }
+.hero__fallback:hover .hero__fallback-box::before { opacity: 1; }
+@keyframes float { 50% { transform: translateY(-10px); } }
 
 /* Разбиение заголовков на слова/буквы (scroll.js) */
 .w { display: inline-block; overflow: hidden; vertical-align: top; padding: .06em .02em .14em; margin: -.06em -.02em -.14em; }
@@ -888,11 +902,13 @@ main { position: relative; z-index: 2; }
 /* Счётчик FPS (index.html?fps) */
 .fps {
   position: fixed; left: 12px; bottom: 12px; z-index: 400;
-  padding: 6px 10px; border-radius: 8px;
-  font: 600 12px/1 ui-monospace, Menlo, Consolas, monospace;
-  background: var(--espresso); color: var(--champagne);
+  display: grid; gap: 3px;
+  padding: 8px 11px; border-radius: 10px;
+  font: 500 11px/1.25 ui-monospace, Menlo, Consolas, monospace;
+  background: var(--espresso); color: var(--cream-80);
   pointer-events: none;
 }
+.fps b { font-size: 13px; font-weight: 700; color: var(--champagne); }
 
 /* ==========================================================================
    13. Медиазапросы: планшет и десктоп
@@ -958,7 +974,8 @@ main { position: relative; z-index: 2; }
   /* Подсказка под коробкой: блок 49–100% ширины, его центр = центр коробки */
   .hero__box-hint { left: 49%; right: 0; top: auto; bottom: 36px; }
 
-  .no-webgl .hero__fallback { left: auto; right: 7%; top: 50%; transform: translateY(-50%); width: 30vw; max-width: 420px; animation: none; }
+  /* коробка справа: центр коробки на 74.5 % ширины, как у 3D */
+  .no-webgl .hero__fallback { --fw: 46vw; left: auto; right: 2vw; top: 50%; transform: translateY(-50%); }
 
   /* Как это работает: текст слева, коробка справа */
   .how { align-items: center; padding-bottom: 0; }

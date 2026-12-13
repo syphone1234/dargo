@@ -120,19 +120,13 @@
           </div>
           <ul class="hero__chips" data-hero-chips></ul>
         </div>
-
-        <!-- Запасной SVG-бокс, если WebGL недоступен (класс .no-webgl) -->
-        <div class="hero__fallback" aria-hidden="true">
-          <svg viewBox="0 0 260 200">
-            <ellipse cx="130" cy="188" rx="96" ry="8" fill="rgba(60,36,24,.18)"/>
-            <rect x="34" y="84" width="192" height="98" rx="8" fill="#3A2A22"/>
-            <rect x="26" y="60" width="208" height="36" rx="7" fill="#46332A"/>
-            <rect x="122" y="60" width="16" height="36" fill="#E4CDA6"/>
-            <path d="M130 62c-18-28-58-20-36 0zM130 62c18-28 58-20 36 0z" fill="#E4CDA6"/>
-            <text x="130" y="142" text-anchor="middle" fill="#D8B57A" font-size="16" letter-spacing="5" font-family="Unbounded, sans-serif">ДАРГО</text>
-          </svg>
-        </div>
       </div>
+
+      <!-- Запасная коробка-картинка (отрисована из той же 3D-сцены). Показывается,
+           если 3D выключено: нет видеокарты, ?no3d или scene.quality: 'off' в data.js -->
+      <a class="hero__fallback" href="collections.html" data-cursor="Открыть" tabindex="-1" aria-hidden="true">
+        <span class="hero__fallback-box"><img src="img/box.webp" alt="" width="1200" height="684" decoding="async"></span>
+      </a>
 
       <p class="hero__hint" data-hero-fade>
         <span class="hero__hint-line" aria-hidden="true"></span>

@@ -320,18 +320,20 @@
     var after = $('.after-scene');
     if (!after || !Scene.setActive) return;
 
-    // Коробка мягко растворяется, пока снизу наезжает контент (только opacity — дёшево)
+    // Коробка мягко растворяется, пока снизу наезжает контент (только opacity — дёшево),
+    // и как только растворилась — рендер 3D ставится на паузу (видеокарта отдыхает)
+    var pauseAt = reduced ? 'top top' : 'top 35%';
     var canvas = $('#scene');
     if (canvas && !reduced) {
       gsap.fromTo(canvas, { opacity: 1 }, {
         opacity: 0, ease: 'none',
-        scrollTrigger: { trigger: after, start: 'top 90%', end: 'top 35%', scrub: true }
+        scrollTrigger: { trigger: after, start: 'top 90%', end: pauseAt, scrub: true }
       });
     }
 
     ScrollTrigger.create({
       trigger: after,
-      start: 'top top',
+      start: pauseAt,
       onEnter: function () { Scene.setActive(false); },
       onLeaveBack: function () { Scene.setActive(true); },
       onRefresh: function (self) { Scene.setActive(self.scroll() < self.start); }
