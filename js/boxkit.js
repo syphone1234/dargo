@@ -8,9 +8,9 @@
    • размеры коробки (dims);
    • помощники геометрии: скруглённый блок, U-профиль ленты, лента вдоль кривой,
      склейка геометрий в одну (меньше вызовов отрисовки);
-   • процедурные текстуры: «кожа», верх крышки со скошенными швами и строчкой,
+   • процедурные текстуры: гладкая матовая бумага, верх крышки со скошенными швами,
      табличка «ДАРГО», золотое тиснение, мягкие градиенты;
-   • материалы (кожа, атлас с «тканевым» отливом, шампань, золото);
+   • материалы (матовая бумага soft-touch, атлас с «тканевым» отливом, шампань, золото);
    • крышка целиком: корпус, верх, табличка, лента с бантом и мягкой тенью;
    • «студия» для отражений (вместо HDR-файла).
 
@@ -43,7 +43,7 @@
   function DargoKit(THREE, renderer, opts) {
     opts = opts || {};
     var G = opts.dims || dims();
-    var texSize = opts.tex || 512;        // плитка «кожи»
+    var texSize = opts.tex || 512;        // плитка бумаги
     var topSize = opts.top || 2048;       // текстура верха крышки (крупная — без пикселей)
     var segs = opts.segs || 72;           // сегменты лент банта
     var plateText = opts.plateText || 'ДАРГО';
@@ -217,37 +217,32 @@
 
     // «Кожа»: бесшовный шум из двух масштабов (крупные «зёрна» + мелкие поры).
     // Светлая (≈ белая) — цвет даёт материал, поэтому коробку можно перекрашивать.
-    var leatherCanvas;
-    function leatherTexture(size) {
+    // Гладкая матовая бумага (soft-touch): почти ровный тон без зерна и рельефа.
+    // Едва заметные крупные «облака» (±1–2 тона) нужны, чтобы поверхность не
+    // выглядела пластиковой, а лёгкий шум убирает полосы в плавных переходах света
+    var paperCanvas;
+    function paperTexture(size) {
       var c = makeCanvas(size, size), g = c.getContext('2d');
       var img = g.createImageData(size, size), data = img.data;
-      function grid(n) {
-        var a = new Float32Array(n * n);
-        for (var i = 0; i < a.length; i++) a[i] = rand();
-        return { n: n, a: a };
-      }
-      function sample(gr, x, y) {          // билинейная выборка с «заворотом» (бесшовно)
-        var n = gr.n, fx = x * n / size, fy = y * n / size;
+      var n = Math.max(4, Math.round(size / 64)), a = new Float32Array(n * n);
+      for (var k = 0; k < a.length; k++) a[k] = rand();
+      function sample(x, y) {              // билинейная выборка с «заворотом» (бесшовно)
+        var fx = x * n / size, fy = y * n / size;
         var x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
         var x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
         x0 %= n; y0 %= n;
         tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
-        var a = gr.a;
         return (a[y0 * n + x0] * (1 - tx) + a[y0 * n + x1] * tx) * (1 - ty) + (a[y1 * n + x0] * (1 - tx) + a[y1 * n + x1] * tx) * ty;
       }
-      var big = grid(Math.round(size / 9)), small = grid(Math.round(size / 3.5));
       for (var y = 0; y < size; y++) {
         for (var x = 0; x < size; x++) {
-          var b = sample(big, x, y), s = sample(small, x, y);
-          // «Зерно» кожи: светлые бугорки с тёмными бороздками между ними.
-          // Перепад небольшой — фактура читается вблизи, но не «рябит» издалека
-          var v = 228 + Math.pow(b, 0.6) * 18 + s * 4 + (rand() - 0.5) * 2;
+          var v = 241 + sample(x, y) * 3 + (rand() - 0.5) * 1.2;
           var o = (y * size + x) * 4;
           data[o] = data[o + 1] = data[o + 2] = v; data[o + 3] = 255;
         }
       }
       g.putImageData(img, 0, 0);
-      leatherCanvas = c;
+      paperCanvas = c;
       var tex = new THREE.CanvasTexture(c);
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -282,11 +277,11 @@
       chars.forEach(function (ch, i) { g.fillText(ch, x, y); x += widths[i] + spacing; });
     }
 
-    // Верх крышки: кожа + 4 скошенных шва от углов к табличке + строчка по краю
+    // Верх крышки: гладкая бумага + 4 скошенных шва от углов к табличке + кромка
     function drawLidTop(g, w, h) {
       var k = w / (G.LW - 0.07);             // пикселей в одной единице сцены
       var s = w / 2048;                      // масштаб толщины линий
-      g.fillStyle = leatherCanvas ? g.createPattern(leatherCanvas, 'repeat') : '#e6e6e6';
+      g.fillStyle = paperCanvas ? g.createPattern(paperCanvas, 'repeat') : '#f1f1f1';
       g.fillRect(0, 0, w, h);
 
       var cx = w / 2 + G.PX * k, cy = h / 2;   // центр таблички (смещён влево)
@@ -322,14 +317,6 @@
       g.strokeStyle = 'rgba(0,0,0,0.35)';
       g.lineWidth = 2 * s;
       g.strokeRect(m + 4 * s, m + 4 * s, w - (m + 4 * s) * 2, h - (m + 4 * s) * 2);
-
-      // Строчка: светлые стежки
-      var st = 0.07 * k;
-      g.setLineDash([11 * s, 8 * s]);
-      g.strokeStyle = 'rgba(255,248,235,0.4)';
-      g.lineWidth = 2 * s;
-      g.strokeRect(st, st, w - st * 2, h - st * 2);
-      g.setLineDash([]);
     }
 
     // Табличка: шампань с фактурой льна, двойная рамка и тиснёная надпись
@@ -439,27 +426,25 @@
        ------------------------------------------------------------------------ */
     var boxColor = new THREE.Color(opts.box || '#2A211C');
 
-    // «Кожа»: мелкая фактура и рельеф из одной плитки (UV стенок — в единицах сцены)
-    var leather = leatherTexture(texSize);
-    leather.repeat.set(1.6, 1.6);
+    // Гладкая матовая бумага soft-touch: без рельефа, блик широкий и мягкий
+    var paper = paperTexture(texSize);
+    paper.repeat.set(0.5, 0.5);
     var boxMat = new THREE.MeshStandardMaterial({
       color: boxColor.clone(),
-      map: leather,
-      bumpMap: leather,
-      bumpScale: 0.05,           // рельеф «кожи» едва заметный: мелкий шум не должен рябить
-      roughness: 0.56,           // сатиновая кожа: мягкий, но заметный блик
+      map: paper,
+      roughness: 0.7,            // матовая: свет растекается, а не бликует
       metalness: 0,
-      envMapIntensity: 0.75
+      envMapIntensity: 0.7
     });
-    // Верх крышки: 4 скошенные панели, строчка по краю, углубление под табличку
+    // Верх крышки: 4 скошенные панели, кромка по краю, углубление под табличку
     var topTex = textTexture(topSize, Math.round(topSize * (G.LD - 0.07) / (G.LW - 0.07)), drawLidTop);
     var lidTopMat = new THREE.MeshStandardMaterial({
       color: boxColor.clone(),
       map: topTex,
       bumpMap: topTex,
-      bumpScale: 0.3,
-      roughness: 0.5,
-      envMapIntensity: 0.8
+      bumpScale: 0.3,            // рельеф только у швов и кромки — сама бумага гладкая
+      roughness: 0.68,
+      envMapIntensity: 0.72
     });
     // Табличка цвета шампань с тиснением
     var plateMat = new THREE.MeshStandardMaterial({

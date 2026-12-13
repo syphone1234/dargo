@@ -336,6 +336,16 @@ html.lenis, html.lenis body { height: auto; }
   opacity: 0;
 }
 .is-arriving .transition__word { opacity: 1; }
+/* «dargo» пишется пером: SVG-контуры букв (ui.js → initWord) */
+.transition__word--script { padding: 0; line-height: 0; }
+.tw { display: block; width: clamp(230px, 30vw, 440px); height: auto; overflow: visible; }
+.tw-ink {
+  fill: none; stroke: var(--espresso);
+  stroke-width: 300;            /* шире любого штриха буквы: к концу буква залита целиком */
+  stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 1000 1000; stroke-dashoffset: 1000;
+}
+.is-written .tw-ink { stroke-dashoffset: 0; }
 
 /* ---------- 6. Кастомный курсор (включается классом .has-cursor) ---------- */
 .cursor { display: none; }
