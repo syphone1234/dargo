@@ -1,31 +1,33 @@
 /* ==========================================================================
-   quiz.js — анкета «Дарго» в отдельном окне (quiz.html)
+   quiz.js — анкета dargo в отдельном окне (quiz.html)
 
    Почему отдельная страница: здесь нет 3D, плавного скролла и ScrollTrigger —
    грузится только GSAP (для мягких переходов между вопросами), data.js, ui.js
    и этот файл. Окно открывается мгновенно и не тормозит даже на слабом ноутбуке.
 
-   Вопросы, подписи и цены — в data.js → quiz и prices.
-   Экраны: вступление → вопросы (по одному) → итог с расчётом → «спасибо».
-   • quiz.html?c=story — анкета сразу с выбранным направлением подборки;
+   Вопросы и подписи — в data.js → quiz; вещи — в data.js → products.
+   Экраны: вступление → вопросы (по одному) → подборка вещей под ответы.
+   Никаких заявок: после последнего вопроса сразу видно, что подарить.
+   Пока товаров нет — на их месте пустые слоты.
+   • quiz.html?c=story — анкета сразу с выбранным направлением;
    • ответы сохраняются в localStorage (можно закрыть и вернуться);
    • Enter — «Дальше», клавиши 1–9 — выбор варианта.
-   Заявка демонстрационная: она остаётся только в этом браузере.
    ========================================================================== */
 (function () {
   'use strict';
 
   window.DargoPage = function (U) {
     if (U.page !== 'quiz') return;
-    var D = U.D, Q = D.quiz || {}, R = Q.result || {}, P = D.prices || {};
-    var $ = U.$, $$ = U.$$, esc = U.escapeHtml, rich = U.rich, plain = U.plain, money = U.formatPrice;
+    var D = U.D, Q = D.quiz || {}, R = Q.result || {};
+    var $ = U.$, $$ = U.$$, esc = U.escapeHtml, rich = U.rich, plain = U.plain, money = U.formatPrice, pad2 = U.pad2;
     var stage = $('[data-quiz-stage]');
     var bar = $('[data-quiz-bar]');
     var count = $('[data-quiz-count]');
     if (!stage) return;
 
     var questions = Q.questions || [];
-    var items = (D.collections && D.collections.items) || [];
+    var items = (D.directions && D.directions.items) || [];
+    var rangeQ = questions.filter(function (q) { return q.type === 'range'; })[0] || {};
     var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var KEY = 'dargo-quiz-draft';
 
@@ -35,33 +37,29 @@
     var presetItem = find(preset);
     if (!presetItem) preset = '';
 
-    // Ответы: { who: 'partner', interests: ['books'], avoidText: '…', budget: 5000, contact: {…} }
+    // Ответы: { who: 'partner', interests: ['books'], avoid: ['sweets'], avoidText: '…', budget: 5000 }
     var answers = load();
-    var current = -1;          // −1 — вступление, 0…n−1 — вопросы, n — итог, n+1 — «спасибо»
+    var current = -1;          // −1 — вступление, 0…n−1 — вопросы, n — подборка вещей
 
     function find(id) { return items.filter(function (it) { return it.id === id; })[0]; }
     function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } }
     function save() { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch (e) { /* не страшно */ } }
-    function pad2(n) { return n < 10 ? '0' + n : String(n); }
+    function question(id) { return questions.filter(function (q) { return q.id === id; })[0]; }
     function label(q, v) {
-      var o = (q.options || []).filter(function (x) { return x[0] === v; })[0];
+      var o = ((q && q.options) || []).filter(function (x) { return x[0] === v; })[0];
       return o ? o[1] : v;
     }
+    function budget() { return answers.budget || rangeQ.value || 5000; }
 
-    /* ---------- Проверка: можно ли идти дальше ---------- */
+    /* ---------- Можно ли идти дальше ---------- */
     function valid(q) {
       var v = answers[q.id];
       if (q.type === 'single') return !!v;
-      if (q.type === 'multi') return q.id === 'avoid' ? true : (v && v.length > 0);  // «что не дарить» — по желанию
-      if (q.type === 'range') return true;
-      if (q.type === 'form') {
-        var c = answers.contact || {};
-        return (q.fields || []).every(function (f) { return !f.required || (c[f.id] || '').trim(); });
-      }
+      if (q.type === 'multi') return q.id === 'avoid' ? true : !!(v && v.length);  // «что не дарить» — по желанию
       return true;
     }
 
-    /* ---------- Подсказка направления по ответам ---------- */
+    /* ---------- Направление по ответам ---------- */
     function recommend() {
       if (preset) return preset;
       var a = answers, ints = a.interests || [];
@@ -75,12 +73,28 @@
       return 'story';
     }
 
-    /* ---------- Расчёт суммы ---------- */
-    function estimate() {
-      var budget = answers.budget || (questions.filter(function (q) { return q.type === 'range'; })[0] || {}).value || 5000;
-      var commission = Math.max(Math.round(budget * (P.commissionPercent || 10) / 100), P.commissionMin || 0);
-      var rows = [budget, P.packaging || 0, commission, P.deliveryFrom || 0];
-      return { rows: rows, total: rows.reduce(function (a, b) { return a + b; }, 0) };
+    /* ---------- Подбор вещей из data.js → products ----------
+       Убираем то, что «точно не дарить», и то, что заметно дороже бюджета.
+       Остальное сортируем по совпадениям: увлечения ×3, кому и повод ×2,
+       направление ×1; при равенстве — что ближе к бюджету. */
+    function matchProducts() {
+      var b = budget();
+      var ints = answers.interests || [], avoid = answers.avoid || [], dir = recommend();
+      function inList(arr, v) { return (arr || []).indexOf(v) !== -1; }
+      return (U.products || []).filter(function (p) {
+        var kinds = [].concat(p.kind || []);
+        return (p.price || 0) <= b * 1.15 && !kinds.some(function (k) { return inList(avoid, k); });
+      }).map(function (p) {
+        var s = 0;
+        ints.forEach(function (x) { if (inList(p.interests, x)) s += 3; });
+        if (inList(p.who, answers.who)) s += 2;
+        if (inList(p.occasions, answers.occasion)) s += 2;
+        if (inList(p.dirs, dir)) s += 1;
+        s -= Math.abs(b - (p.price || 0)) / b * 0.5;
+        return { p: p, s: s };
+      }).sort(function (x, y) { return y.s - x.s; })
+        .slice(0, R.maxProducts || 12)
+        .map(function (x) { return x.p; });
     }
 
     /* ======================================================================
@@ -122,25 +136,12 @@
             '<input id="qz-text" type="text" autocomplete="off" data-text-answer placeholder="' + esc(q.textPlaceholder || '') + '" value="' + esc(answers.avoidText || '') + '"></div>';
         }
       } else if (q.type === 'range') {
-        var v = answers.budget || q.value;
+        var v = budget();
         body = '<div class="qz-range">' +
           '<output class="qz-range__value" for="qz-range" data-range-out>' + esc(money(v)) + '</output>' +
           '<input id="qz-range" type="range" min="' + q.min + '" max="' + q.max + '" step="' + q.step + '" value="' + v + '" data-range aria-labelledby="qz-q">' +
           '<div class="qz-range__scale"><span>' + esc(money(q.min)) + '</span><span>' + esc(money(q.max)) + '</span></div>' +
-          '<p class="qz-range__total">' + rich(R.estimate || 'Примерная сумма') + ': <b data-range-total></b></p>' +
         '</div>';
-      } else if (q.type === 'form') {
-        var c = answers.contact || {};
-        body = '<div class="qz-form">' + (q.fields || []).map(function (f) {
-          var id = 'qz-f-' + f.id;
-          var val = esc(c[f.id] || '');
-          return '<div class="field' + (f.textarea ? ' field--wide' : '') + '"><label for="' + id + '">' + rich(f.label) +
-            (f.required ? ' <span class="field__req" aria-hidden="true">*</span>' : '') + '</label>' +
-            (f.textarea
-              ? '<textarea id="' + id + '" rows="3" data-field="' + esc(f.id) + '" placeholder="' + esc(f.placeholder || '') + '">' + val + '</textarea>'
-              : '<input id="' + id + '" type="text" autocomplete="off" data-field="' + esc(f.id) + '" placeholder="' + esc(f.placeholder || '') + '" value="' + val + '"' + (f.required ? ' required' : '') + '>') +
-            '<span class="field__error" aria-live="polite"></span></div>';
-        }).join('') + '</div>';
       }
       var last = i === questions.length - 1;
       return '<section class="qz-screen qz-step">' +
@@ -153,64 +154,44 @@
         '<div class="qz-a">' + body +
           '<div class="qz-nav">' +
             '<button class="qz-back" type="button" data-go="' + (i - 1) + '"><span aria-hidden="true">←</span> ' + rich(Q.back || 'Назад') + '</button>' +
-            '<button class="btn btn--dark btn--lg" type="button" data-next><span class="btn__label">' + rich(last ? (Q.finish || 'Итог') : (Q.next || 'Дальше')) + '</span><span class="btn__icon" aria-hidden="true">' + U.ARROW_SVG + '</span></button>' +
+            '<button class="btn btn--dark btn--lg" type="button" data-next><span class="btn__label">' + rich(last ? (Q.finish || 'Показать') : (Q.next || 'Дальше')) + '</span><span class="btn__icon" aria-hidden="true">' + U.ARROW_SVG + '</span></button>' +
           '</div>' +
         '</div>' +
       '</section>';
     }
 
+    // Итог: ответы чипсами + сетка вещей (пока товаров нет — пустые слоты)
     function screenResult() {
-      var dirItem = find(recommend()) || items[0];
-      var est = estimate();
-      var summary = questions.filter(function (q) { return q.type !== 'form'; }).map(function (q) {
-        var v = answers[q.id], text;
-        if (q.type === 'range') text = money(answers.budget || q.value);
-        else if (q.type === 'multi') {
-          var list = (v || []).map(function (x) { return label(q, x); });
-          if (q.id === 'avoid' && (answers.avoidText || '').trim()) list.push(answers.avoidText.trim());
-          text = list.length ? list.join(', ') : '—';
-        } else text = v ? label(q, v) : '—';
-        return '<div><dt>' + rich(q.title) + '</dt><dd>' + esc(plain(text)) + '</dd></div>';
-      }).join('');
-      var c = answers.contact || {};
-      if (c.name) summary += '<div><dt>Получатель</dt><dd>' + esc(c.name) + '</dd></div>';
-      if (c.card) summary += '<div><dt>Открытка</dt><dd>«' + esc(c.card) + '»</dd></div>';
+      var found = matchProducts();
+      var dirItem = find(recommend());
+      var chips = [];
+      ['who', 'occasion'].forEach(function (id) {
+        if (answers[id]) chips.push(esc(plain(label(question(id), answers[id]))));
+      });
+      (answers.interests || []).forEach(function (x) { chips.push(esc(plain(label(question('interests'), x)))); });
+      chips.push(rich(R.budget || 'до') + ' ' + esc(money(budget())));
+      (answers.avoid || []).forEach(function (x) {
+        chips.push('<span class="qz-tags__no">' + rich(R.without || 'без') + '</span> ' + esc(plain(label(question('avoid'), x))).toLowerCase());
+      });
 
       return '<section class="qz-screen qz-result">' +
-        '<div class="qz-result__main">' +
-          '<p class="eyebrow">' + rich(R.eyebrow || 'Готово') + '</p>' +
-          '<h1 class="qz-title">' + rich(R.title || '') + '</h1>' +
-          '<p class="qz-lead">' + rich(R.lead || '') + '</p>' +
-          '<dl class="qz-summary">' + summary + '</dl>' +
-        '</div>' +
-        '<aside class="qz-result__side">' +
-          (dirItem ? '<a class="qz-dir" href="' + esc(U.collHref(dirItem.id)) + '" target="_blank" rel="noopener">' +
-            '<img src="' + esc(dirItem.image) + '" alt="" width="480" height="480">' +
-            '<span class="qz-dir__label">' + rich(R.direction || 'Направление') + '</span>' +
-            '<span class="qz-dir__title">' + rich(dirItem.title) + '</span></a>' : '') +
-          '<div class="qz-est">' +
-            '<p class="qz-est__title">' + rich(R.estimate || 'Сумма') + '</p>' +
-            '<dl>' + (R.estimateRows || []).map(function (r, k) {
-              return '<div><dt>' + rich(r) + (k === 3 ? ', от' : '') + '</dt><dd>' + esc(money(est.rows[k])) + '</dd></div>';
-            }).join('') + '<div class="qz-est__total"><dt>Итого</dt><dd>≈ ' + esc(money(est.total)) + '</dd></div></dl>' +
+        '<header class="qz-result__head">' +
+          '<div class="qz-result__text">' +
+            '<p class="eyebrow">' + rich(R.eyebrow || 'Готово') + '</p>' +
+            '<h1 class="qz-title">' + rich(R.title || '') + '</h1>' +
+            '<p class="qz-lead">' + rich(found.length ? R.lead : R.emptyLead) + '</p>' +
           '</div>' +
-          '<div class="qz-nav qz-nav--stack">' +
-            '<button class="btn btn--dark btn--lg" type="button" data-send><span class="btn__label">' + rich(R.send || 'Отправить') + '</span><span class="btn__icon" aria-hidden="true">' + U.ARROW_SVG + '</span></button>' +
-            '<button class="qz-back" type="button" data-go="0">' + rich(R.edit || 'Изменить ответы') + '</button>' +
+          '<div class="qz-result__actions">' +
+            '<button class="qz-pill" type="button" data-go="0">' + rich(R.edit || 'Изменить ответы') + '</button>' +
+            '<button class="qz-pill" type="button" data-restart>' + rich(R.restart || 'Пройти заново') + '</button>' +
+            '<a class="btn btn--dark" href="collections.html"><span class="btn__label">' + rich(R.catalog || 'Все подборки') + '</span><span class="btn__icon" aria-hidden="true">' + U.ARROW_SVG + '</span></a>' +
           '</div>' +
-        '</aside>' +
-      '</section>';
-    }
-
-    function screenSent() {
-      return '<section class="qz-screen qz-sent">' +
-        '<span class="qz-sent__icon" aria-hidden="true"></span>' +
-        '<h1 class="qz-title">' + rich(R.sentTitle || 'Спасибо!') + '</h1>' +
-        '<p class="qz-lead">' + rich(R.sentText || '') + '</p>' +
-        '<div class="qz-nav qz-nav--center">' +
-          '<a class="btn btn--dark btn--lg" href="index.html"><span class="btn__label">' + rich(R.home || 'На главную') + '</span></a>' +
-          '<a class="btn btn--ghost btn--lg" href="collections.html"><span class="btn__label">' + rich((D.ui && D.ui.toCollections) || 'Подборки') + '</span></a>' +
-        '</div>' +
+        '</header>' +
+        '<ul class="qz-tags" aria-label="Ваши ответы">' +
+          (dirItem ? '<li class="qz-tags__dir"><a href="' + esc(U.collHref(dirItem.id)) + '">' + rich(R.direction || 'Направление') + ': <b>' + rich(dirItem.short || dirItem.title) + '</b></a></li>' : '') +
+          chips.map(function (c) { return '<li>' + c + '</li>'; }).join('') +
+        '</ul>' +
+        '<ul class="products qz-products">' + U.productCards(found, R.emptySlots || 6) + '</ul>' +
       '</section>';
     }
 
@@ -222,8 +203,8 @@
     function show(i, dir) {
       if (animating) return;
       var n = questions.length;
-      i = Math.max(-1, Math.min(n + 1, i));
-      var html = i === -1 ? screenIntro() : i < n ? screenQuestion(i) : i === n ? screenResult() : screenSent();
+      i = Math.max(-1, Math.min(n, i));
+      var html = i === -1 ? screenIntro() : i < n ? screenQuestion(i) : screenResult();
       var old = stage.firstElementChild;
 
       function put() {
@@ -243,8 +224,8 @@
             y: 0, opacity: 1, duration: 0.6, ease: 'power3.out', stagger: 0.06,
             onComplete: function () { animating = false; }
           });
-          var opts = $$('.qz-opt, .field, .qz-range, .qz-summary > div', el);
-          if (opts.length) gsap.from(opts, { y: 14, opacity: 0, duration: 0.5, ease: 'power3.out', stagger: 0.035, delay: 0.12 });
+          var opts = $$('.qz-opt, .field, .qz-range, .qz-tags li, .product', el);
+          if (opts.length) gsap.from(opts, { y: 14, opacity: 0, duration: 0.5, ease: 'power3.out', stagger: 0.03, delay: 0.12 });
         }
       }
 
@@ -258,8 +239,7 @@
 
     function progress() {
       var n = questions.length;
-      var p = current < 0 ? 0 : Math.min(1, (current + (current >= n ? 0 : 0)) / n);
-      if (current >= n) p = 1;
+      var p = current < 0 ? 0 : current >= n ? 1 : current / n;
       if (bar) bar.style.transform = 'scaleX(' + p.toFixed(3) + ')';
       if (count) count.textContent = current >= 0 && current < n ? pad2(current + 1) + ' / ' + pad2(n) : '';
     }
@@ -275,19 +255,7 @@
 
     function goNext() {
       var q = questions[current];
-      if (q && !valid(q)) {
-        // Подсказываем, какое поле не заполнено
-        $$('[data-field]', stage).forEach(function (el) {
-          var bad = el.required && !el.value.trim();
-          el.classList.toggle('is-invalid', bad);
-          el.setAttribute('aria-invalid', String(bad));
-          var err = el.parentNode.querySelector('.field__error');
-          if (err) err.textContent = bad ? (R.required || 'Заполните это поле') : '';
-        });
-        var first = $('.is-invalid', stage);
-        if (first) first.focus();
-        return;
-      }
+      if (q && !valid(q)) return;
       show(current + 1, 1);
     }
 
@@ -303,6 +271,14 @@
       var next = $('[data-next]', stage);
       if (next) next.addEventListener('click', goNext);
 
+      // «Пройти заново» — с чистыми ответами
+      var restart = $('[data-restart]', stage);
+      if (restart) restart.addEventListener('click', function () {
+        answers = {};
+        save();
+        show(0, -1);
+      });
+
       // Варианты ответа
       $$('[data-opt]', stage).forEach(function (b) {
         b.addEventListener('click', function () { choose(q, b); });
@@ -310,49 +286,18 @@
       var txt = $('[data-text-answer]', stage);
       if (txt) txt.addEventListener('input', function () { answers.avoidText = txt.value; save(); });
 
-      // Бюджет: ползунок + живой расчёт итоговой суммы
+      // Бюджет: ползунок
       var range = $('[data-range]', stage);
       if (range) {
-        var out = $('[data-range-out]', stage), total = $('[data-range-total]', stage);
+        var out = $('[data-range-out]', stage);
         var sync = function () {
           answers.budget = +range.value;
           out.textContent = money(answers.budget);
-          total.textContent = '≈ ' + money(estimate().total);
           range.style.setProperty('--p', ((range.value - range.min) / (range.max - range.min) * 100).toFixed(1) + '%');
           save();
         };
         range.addEventListener('input', sync);
         sync();
-      }
-
-      // Поля последнего шага
-      $$('[data-field]', stage).forEach(function (el) {
-        el.addEventListener('input', function () {
-          answers.contact = answers.contact || {};
-          answers.contact[el.getAttribute('data-field')] = el.value;
-          if (el.value.trim()) {
-            el.classList.remove('is-invalid');
-            var err = el.parentNode.querySelector('.field__error');
-            if (err) err.textContent = '';
-          }
-          save();
-          updateNext();
-        });
-      });
-
-      // Итог: «отправка» (демо — сохраняем в этом браузере)
-      var send = $('[data-send]', stage);
-      if (send) {
-        send.addEventListener('click', function () {
-          try {
-            var list = JSON.parse(localStorage.getItem('dargo-requests') || '[]');
-            list.push({ date: new Date().toISOString(), direction: recommend(), answers: answers, total: estimate().total });
-            localStorage.setItem('dargo-requests', JSON.stringify(list));
-            localStorage.removeItem(KEY);
-          } catch (e) { /* не страшно */ }
-          answers = {};
-          show(questions.length + 1, 1);
-        });
       }
       updateNext();
     }

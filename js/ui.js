@@ -1,8 +1,8 @@
 /* ==========================================================================
-   ui.js — интерфейс «Дарго» (общий для ВСЕХ страниц сайта)
+   ui.js — интерфейс dargo (общий для ВСЕХ страниц сайта)
    1. Утилиты и форматирование цен
    2. Рендер контента из data.js: шапка и подвал (одинаковые на всех страницах),
-      тексты, меню, шаги, маркиза, подборки, разделы, FAQ.
+      тексты, меню, шаги, маркиза, направления, разделы, FAQ, карточки товаров.
       Страница со своим контентом (pages.js, quiz.js) регистрирует
       window.DargoPage(U) — он вызывается здесь, до подстановки текстов.
    3. Появление страницы: прелоадер (первый визит) или шторка (повторный/переход)
@@ -84,10 +84,9 @@
     if (page !== 'home' && href.charAt(0) === '#') return 'index.html' + href;
     return href;
   }
-  // Какой пункт меню подсветить (страница одной подборки — это «Подборки»)
-  var navPage = page === 'collection' ? 'collections' : page;
+  function pad2(n) { return n < 10 ? '0' + n : String(n); }
 
-  // Адрес страницы подборки и анкеты с выбранным направлением
+  // Адрес страницы направления и анкеты с выбранным направлением
   function collHref(id) { return 'collection.html?c=' + encodeURIComponent(id); }
   function quizHref(id) { return 'quiz.html' + (id ? '?c=' + encodeURIComponent(id) : ''); }
 
@@ -100,10 +99,10 @@
     if (header) {
       header.innerHTML =
         '<div class="header__bar container">' +
-          '<a class="logo" href="' + home + '" aria-label="Дарго — на главную">' +
-            '<span class="logo__mark" aria-hidden="true"></span><span class="logo__text" data-text="brand.name"></span></a>' +
+          '<a class="logo" href="' + home + '" aria-label="dargo — на главную">' +
+            '<span class="logo__mark" aria-hidden="true"></span><span class="logo__text" data-text="brand.logo"></span></a>' +
           '<nav class="nav" id="mainNav" aria-label="Основное меню">' +
-            '<ul class="nav__list" data-nav></ul>' +
+            '<ul class="nav__list" data-nav="header"></ul>' +
             '<a class="btn btn--dark nav__cta" href="quiz.html" data-text="ui.cta"></a>' +
           '</nav>' +
           '<a class="btn btn--dark header__cta" href="quiz.html" data-magnetic="0.4"><span class="btn__label" data-text="ui.cta"></span></a>' +
@@ -117,18 +116,55 @@
       footer.innerHTML =
         '<div class="container footer__inner">' +
           '<div class="footer__about">' +
-            '<a class="logo logo--light" href="' + home + '"><span class="logo__mark" aria-hidden="true"></span><span class="logo__text" data-text="brand.name"></span></a>' +
+            '<a class="logo logo--light" href="' + home + '" aria-label="dargo — на главную"><span class="logo__mark" aria-hidden="true"></span><span class="logo__text" data-text="brand.logo"></span></a>' +
             '<p data-text="footer.about"></p>' +
             '<p class="footer__muted" data-text="footer.contacts"></p>' +
           '</div>' +
           '<nav aria-label="Меню в подвале"><ul class="footer__nav" data-nav></ul></nav>' +
         '</div>' +
-        '<p class="footer__word" aria-hidden="true" data-text="brand.name"></p>' +
+        '<p class="footer__word" aria-hidden="true" data-text="brand.logo"></p>' +
         '<div class="container footer__bottom">' +
           '<p>© <span data-year></span> <span data-text="footer.copyright"></span></p>' +
           '<a href="privacy.html" data-text="footer.privacy"></a>' +
         '</div>';
     }
+  }
+
+  /* Карточки товаров: «Подборки», страницы направлений, итог анкеты.
+     list — товары из data.js → products. Если список пуст — slots пустых мест
+     («скоро здесь»), чтобы было видно, как будет выглядеть каталог. */
+  function productCards(list, slots) {
+    var UI = D.ui || {};
+    if (list && list.length) {
+      return list.map(function (p) {
+        var media = p.image
+          ? '<img src="' + escapeHtml(p.image) + '" alt="' + escapeHtml(p.name) + '" loading="lazy" decoding="async" width="600" height="750">'
+          : '<span class="product__ph" aria-hidden="true"></span>';
+        var tag = p.url ? 'a' : 'div';
+        var attrs = p.url
+          ? ' href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener" data-cursor="' + escapeHtml(UI.buy || 'Купить') + '"'
+          : '';
+        return '<li class="product" data-tilt="4"><' + tag + ' class="product__card"' + attrs + '>' +
+          '<span class="product__media">' + media + '</span>' +
+          '<span class="product__body">' +
+            (p.category ? '<span class="product__cat">' + escapeHtml(p.category) + '</span>' : '') +
+            '<span class="product__name">' + rich(p.name) + '</span>' +
+            (p.note ? '<span class="product__note">' + rich(p.note) + '</span>' : '') +
+            (p.price != null ? '<span class="product__price">' + escapeHtml(formatPrice(p.price)) + '</span>' : '') +
+          '</span></' + tag + '></li>';
+      }).join('');
+    }
+    var out = '';
+    for (var i = 0; i < (slots || 0); i++) {
+      out += '<li class="product product--empty" aria-hidden="true"><div class="product__card">' +
+        '<span class="product__media"><span class="product__ph"></span>' +
+          '<span class="product__soon">' + escapeHtml(UI.soon || 'Скоро здесь') + '</span></span>' +
+        '<span class="product__body">' +
+          '<span class="product__num">' + pad2(i + 1) + ' · ' + escapeHtml(UI.slot || 'Место для подарка') + '</span>' +
+          '<span class="product__line"></span><span class="product__line product__line--short"></span>' +
+        '</span></div></li>';
+    }
+    return out;
   }
 
   function renderLines(el, lines) {
@@ -142,7 +178,8 @@
     // Контент конкретной страницы (pages.js / quiz.js) — до подстановки текстов
     if (typeof window.DargoPage === 'function') {
       window.DargoPage({ D: D, page: page, get: get, tpl: tpl, rich: rich, plain: plain, escapeHtml: escapeHtml,
-        formatPrice: formatPrice, collHref: collHref, quizHref: quizHref, $: $, $$: $$, ARROW_SVG: ARROW_SVG });
+        formatPrice: formatPrice, collHref: collHref, quizHref: quizHref, pad2: pad2, $: $, $$: $$, ARROW_SVG: ARROW_SVG,
+        products: D.products || [], productCards: productCards });
     }
 
     // Тексты по data-text и подписи для скринридеров по data-aria
@@ -161,10 +198,12 @@
       if (v != null) el.textContent = formatPrice(v);
     });
 
-    // Меню (в шапке и в подвале)
+    // Меню (в шапке и в подвале). В шапке нет пунктов footerOnly:
+    // анкета там — отдельной кнопкой справа
     $$('[data-nav]').forEach(function (ul) {
-      ul.innerHTML = (D.nav || []).map(function (item) {
-        var current = item.page && item.page === navPage;
+      var inHeader = ul.getAttribute('data-nav') === 'header';
+      ul.innerHTML = (D.nav || []).filter(function (item) { return !(inHeader && item.footerOnly); }).map(function (item) {
+        var current = item.page && item.page === page;
         return '<li><a href="' + escapeHtml(navHref(item.href)) + '"' + (current ? ' aria-current="page"' : '') + '>' +
           escapeHtml(item.label) + '</a></li>';
       }).join('');
@@ -172,7 +211,6 @@
 
     // Заголовки по строкам
     renderLines($('#hero-title'), D.hero && D.hero.title);
-    renderLines($('#c-title'), D.collections && D.collections.title);
 
     // Чипсы под кнопками
     var chips = $('[data-hero-chips]');
@@ -212,10 +250,9 @@
       }).join('') + '</div>';
     });
 
-    var C = D.collections || {};
-    var items = C.items || [];
+    var items = (D.directions && D.directions.items) || [];
 
-    // Превью подборок на главной
+    // Направления на главной (#catalog)
     var teasers = $('[data-teasers]');
     if (teasers) {
       teasers.innerHTML = items.map(function (it) {
@@ -229,39 +266,6 @@
       }).join('');
     }
 
-    // Оглавление на странице подборок
-    var index = $('[data-c-index]');
-    if (index) {
-      index.innerHTML = items.map(function (it) {
-        return '<li><a href="#' + escapeHtml(it.id) + '"><span>' + escapeHtml(it.num) + '</span>' + rich(it.title) + '</a></li>';
-      }).join('');
-    }
-
-    // Галерея подборок
-    var gallery = $('[data-gallery]');
-    if (gallery) {
-      gallery.innerHTML = items.map(function (it) {
-        return '<li class="coll" id="' + escapeHtml(it.id) + '" data-coll>' +
-          '<div class="coll__media"><img class="coll__img" src="' + escapeHtml(it.image) + '" alt="' + escapeHtml(it.alt || '') + '" decoding="async" width="480" height="480"></div>' +
-          '<div class="coll__body">' +
-            '<span class="coll__num" aria-hidden="true">' + escapeHtml(it.num) + '</span>' +
-            '<h2 class="coll__title">' + rich(it.title) + '</h2>' +
-            '<p class="coll__text">' + rich(it.text) + '</p>' +
-            '<dl class="coll__facts">' +
-              '<div><dt>' + rich(C.forWhoLabel || 'Для кого') + '</dt><dd>' + rich(it.forWho) + '</dd></div>' +
-              '<div><dt>' + rich(C.whyLabel || 'Чем интересно') + '</dt><dd>' + rich(it.why) + '</dd></div>' +
-            '</dl>' +
-            (it.tags ? '<ul class="coll__tags">' + it.tags.map(function (t) { return '<li>' + rich(t) + '</li>'; }).join('') + '</ul>' : '') +
-            '<div class="coll__actions">' +
-              '<a class="btn btn--dark coll__cta" href="' + escapeHtml(collHref(it.id)) + '" data-magnetic="0.3"><span class="btn__label">' + rich(C.more || 'Подробнее') + '</span><span class="btn__icon" aria-hidden="true">' + ARROW_SVG + '</span></a>' +
-              '<a class="btn btn--ghost coll__cta" href="' + escapeHtml(quizHref(it.id)) + '" data-magnetic="0.2"><span class="btn__label">' + rich(C.cta || 'Собрать такой подарок') + '</span></a>' +
-            '</div>' +
-          '</div>' +
-        '</li>';
-      }).join('');
-      var total = $('[data-gallery-total]');
-      if (total) total.textContent = String(items.length).padStart(2, '0');
-    }
 
     // Главная: разделы сайта — карточки-ссылки на страницы
     var dir = $('[data-sections]');

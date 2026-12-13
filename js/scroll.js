@@ -1,5 +1,5 @@
 /* ==========================================================================
-   scroll.js — скролл и анимации «Дарго» (общий для страниц с прокруткой)
+   scroll.js — скролл и анимации dargo (общий для страниц с прокруткой)
    1. Lenis (инерционный скролл, только на главной) + связка с GSAP ScrollTrigger.
       На остальных страницах Lenis не подключён — прокрутка родная, без задержки.
    2. Якорные ссылки и переход к якорю из адреса (index.html#how)
@@ -9,8 +9,7 @@
    6. Главная: «Как это работает» — pin + 4 шага + управление коробкой
    7. Главная: пауза 3D, когда сцену закрыл контент
    8. Маркиза со скоростью от скролла (на паузе вне экрана)
-   9. Подборки: горизонтальная галерея с параллаксом картинок
-   10. Появление блоков при скролле, параллакс
+   9. Появление блоков при скролле, параллакс
    Каждая функция сама проверяет, есть ли её секция на странице.
    ========================================================================== */
 (function () {
@@ -25,7 +24,6 @@
   function $(sel, ctx) { return (ctx || doc).querySelector(sel); }
   function $$(sel, ctx) { return Array.prototype.slice.call((ctx || doc).querySelectorAll(sel)); }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-  function pad2(n) { return n < 10 ? '0' + n : String(n); }
 
   // Без GSAP показываем всё статично
   if (!window.gsap || !window.ScrollTrigger) {
@@ -62,24 +60,9 @@
 
   window.addEventListener('dargo:ready', function () { if (lenis) lenis.start(); });
 
-  var galleryST = null; // ScrollTrigger горизонтальной галереи (если активна)
-
-  // Куда скроллить, чтобы увидеть элемент (учитывает горизонтальную галерею)
-  function targetFor(el) {
-    var card = el.closest ? el.closest('[data-coll]') : null;
-    if (card && galleryST) {
-      var track = card.parentNode;
-      var dist = Math.max(1, track.scrollWidth - window.innerWidth);
-      var first = track.firstElementChild;
-      var p = clamp((card.offsetLeft - first.offsetLeft) / dist, 0, 1);
-      return galleryST.start + (galleryST.end - galleryST.start) * p + 2;
-    }
-    return el;
-  }
-
   function scrollTo(target, opts) {
     opts = opts || {};
-    var t = (typeof target === 'number') ? target : targetFor(target);
+    var t = target;
     if (lenis) {
       // Lenis помнит высоту страницы; после закрепления секций она меняется — обновляем
       if (lenis.resize) lenis.resize();
@@ -163,7 +146,7 @@
      4. Появление первого экрана (после события dargo:ready)
      ------------------------------------------------------------------------ */
   function initIntro() {
-    var title = $('#hero-title') || $('#c-title') || $('[data-intro-title]');
+    var title = $('#hero-title') || $('[data-intro-title]');
     var split = title ? splitText(title, 'chars') : { chars: [] };
     var fades = $$('[data-hero-fade]');
     var chips = $$('[data-hero-chips] li');
@@ -403,74 +386,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     9. Подборки: горизонтальная галерея (десктоп) / список (телефон)
-     ------------------------------------------------------------------------ */
-  function initGallery() {
-    var section = $('.gallery');
-    if (!section) return;
-    var track = $('[data-gallery]', section);
-    var cards = $$('[data-coll]', section);
-    var bar = $('.gallery__bar span', section);
-    var current = $('[data-gallery-current]', section);
-    if (!track || !cards.length) return;
-
-    var mm = gsap.matchMedia();
-    mm.add({
-      desktop: '(min-width: 900px) and (prefers-reduced-motion: no-preference)',
-      other: '(max-width: 899px), (prefers-reduced-motion: reduce)'
-    }, function (ctx) {
-      if (ctx.conditions.desktop) {
-        var dist = function () { return Math.max(0, track.scrollWidth - window.innerWidth); };
-        var tween = gsap.to(track, {
-          x: function () { return -dist(); },
-          ease: 'none',
-          scrollTrigger: {
-            trigger: section,
-            start: 'top top',
-            end: function () { return '+=' + dist(); },
-            pin: true,
-            scrub: 1,
-            anticipatePin: 1,
-            invalidateOnRefresh: true,
-            onUpdate: function (self) {
-              if (bar) bar.style.transform = 'scaleX(' + self.progress.toFixed(4) + ')';
-              if (current) current.textContent = pad2(Math.min(cards.length, Math.round(self.progress * (cards.length - 1)) + 1));
-            }
-          }
-        });
-        galleryST = tween.scrollTrigger;
-
-        cards.forEach(function (card, i) {
-          // Картинка внутри рамки едет медленнее карточки — эффект глубины
-          gsap.fromTo($('.coll__img', card), { xPercent: -7 }, {
-            xPercent: 7, ease: 'none',
-            scrollTrigger: { trigger: card, containerAnimation: tween, start: 'left right', end: 'right left', scrub: true }
-          });
-          // Текст карточки появляется, когда она въезжает в кадр
-          var parts = $$('.coll__body > *', card);
-          gsap.from(parts, {
-            y: 40, opacity: 0, duration: 1, stagger: 0.06, ease: 'power3.out',
-            scrollTrigger: i === 0
-              ? { trigger: section, start: 'top 70%', once: true }
-              : { trigger: card, containerAnimation: tween, start: 'left 80%', once: true }
-          });
-        });
-
-        return function () { galleryST = null; };
-      }
-
-      // Телефон: карточки списком, появляются при скролле.
-      // Анимируем содержимое, а не саму карточку, — чтобы якоря (#story…) вели точно к ней.
-      if (!reduced) {
-        cards.forEach(function (card) {
-          gsap.from(card.children, { y: 50, opacity: 0, duration: 1, ease: 'power3.out', stagger: 0.08, scrollTrigger: { trigger: card, start: 'top 90%', once: true } });
-        });
-      }
-    });
-  }
-
-  /* ------------------------------------------------------------------------
-     10. Появление блоков
+     9. Появление блоков
         [data-reveal]          — подъём + проявление
         [data-reveal="mask"]   — раскрытие маской снизу вверх
         [data-split-words]     — заголовок по словам из-под маски
@@ -542,7 +458,6 @@
   initHeroOut();
   initHow();
   initScenePause();
-  initGallery();
   initMarquee();
   initReveals();
 

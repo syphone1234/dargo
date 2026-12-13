@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Упаковка — Дарго</title>
+  <title>Упаковка — dargo</title>
   <meta name="description" content="Упаковка ручной работы: жёсткая коробка, атласная лента и открытка от руки. Цена одна для любого размера.">
   <meta name="theme-color" content="#E9DFD3">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='26' width='48' height='32' rx='5' fill='%233A2A22'/%3E%3Crect x='5' y='18' width='54' height='12' rx='4' fill='%233A2A22'/%3E%3Crect x='29' y='18' width='6' height='40' fill='%23D8B57A'/%3E%3Cpath d='M32 18c-6-11-19-8-11 0zM32 18c6-11 19-8 11 0z' fill='%23D8B57A'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231C1613'/%3E%3Cpath d='M32 32 32 7 26.5 26.5Z' fill='%23F6E3B8'/%3E%3Cpath d='M32 32 32 7 37.5 26.5Z' fill='%23E3C48E'/%3E%3Cpath d='M32 32 57 32 37.5 26.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 57 32 37.5 37.5Z' fill='%239A7443'/%3E%3Cpath d='M32 32 32 57 37.5 37.5Z' fill='%237A5A33'/%3E%3Cpath d='M32 32 32 57 26.5 37.5Z' fill='%23B08750'/%3E%3Cpath d='M32 32 7 32 26.5 37.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 7 32 26.5 26.5Z' fill='%23EED39F'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/pages.css">
   <!-- На внутренние страницы всегда «въезжаем» из света: шторка сразу закрыта и открывается -->
@@ -19,17 +19,19 @@
 </head>
 
 <!-- =========================================================================
-     packaging.html — упаковка: что входит, «примерочная» цветов коробки и ленты, цена.
+     packaging.html — упаковка: что входит, 3D-примерочная цветов коробки и ленты, цена.
      Вся разметка контента собирается в js/pages.js из данных js/data.js.
-     Скрипты: только GSAP + ScrollTrigger (появление блоков). Без 3D и Lenis —
-     страница лёгкая и открывается быстро.
+     3D-примерочная: three.js + js/boxkit.js (та же коробка, что на главной)
+     + js/fitting.js (вращение и смена цветов). Без видеокарты или WebGL
+     вместо 3D остаётся рисунок коробки — цвета меняются и на нём.
+     Lenis здесь нет — прокрутка родная, без задержки.
      ========================================================================= -->
 <body>
 
   <a class="skip-link" href="#main">Перейти к содержимому</a>
 
   <div class="transition" aria-hidden="true">
-    <div class="transition__fill"><span class="transition__word" data-text="brand.name"></span></div>
+    <div class="transition__fill"><span class="transition__word" data-text="brand.logo"></span></div>
   </div>
 
   <div class="cursor" aria-hidden="true">
@@ -49,6 +51,9 @@
   <script src="js/data.js"></script>
   <script src="js/pages.js"></script>
   <script src="js/ui.js"></script>
+  <script src="libs/three.min.js"></script>
+  <script src="js/boxkit.js"></script>
+  <script src="js/fitting.js"></script>
   <script src="js/scroll.js"></script>
 </body>
 </html>
