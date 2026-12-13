@@ -31,29 +31,8 @@
     <div class="cursor__dot"></div>
   </div>
 
-  <!-- ШАПКА (меню общее: якоря ведут на главную) -->
-  <header class="header" id="header">
-    <div class="header__bar container">
-      <a class="logo" href="index.html" aria-label="Дарго — на главную">
-        <span class="logo__mark" aria-hidden="true"></span>
-        <span class="logo__text" data-text="brand.name"></span>
-      </a>
-
-      <nav class="nav" id="mainNav" aria-label="Основное меню">
-        <ul class="nav__list" data-nav></ul>
-        <a class="btn btn--dark nav__cta" href="index.html#quiz" data-text="ui.cta"></a>
-      </nav>
-
-      <a class="btn btn--dark header__cta" href="index.html#quiz" data-magnetic="0.4">
-        <span class="btn__label" data-text="ui.cta"></span>
-      </a>
-
-      <button class="burger" type="button" aria-expanded="false" aria-controls="mainNav">
-        <span class="burger__lines" aria-hidden="true"><span></span><span></span></span>
-        <span class="visually-hidden">Открыть меню</span>
-      </button>
-    </div>
-  </header>
+  <!-- ШАПКА (разметку вставляет ui.js — одна на все страницы) -->
+  <header class="header" id="header" data-shell="header"></header>
 
   <main id="main" tabindex="-1">
 
@@ -105,7 +84,7 @@
         <p class="eyebrow eyebrow--light" data-reveal data-text="collections.final.eyebrow"></p>
         <h2 class="cta__title" id="c-final-title" data-split-words data-text="collections.final.title"></h2>
         <p class="cta__text" data-reveal data-text="collections.final.text"></p>
-        <a class="btn btn--light btn--xl" href="index.html#quiz" data-magnetic data-reveal>
+        <a class="btn btn--light btn--xl" href="quiz.html" data-magnetic data-reveal>
           <span class="btn__label" data-text="collections.final.button"></span>
           <span class="btn__icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -114,29 +93,13 @@
       </div>
     </section>
 
-    <footer class="footer">
-      <div class="container footer__inner">
-        <div class="footer__about">
-          <a class="logo logo--light" href="index.html"><span class="logo__mark" aria-hidden="true"></span><span class="logo__text" data-text="brand.name"></span></a>
-          <p data-text="footer.about"></p>
-          <p class="footer__muted" data-text="footer.contacts"></p>
-        </div>
-        <nav aria-label="Меню в подвале">
-          <ul class="footer__nav" data-nav></ul>
-        </nav>
-      </div>
-      <p class="footer__word" aria-hidden="true" data-text="brand.name"></p>
-      <div class="container footer__bottom">
-        <p>© <span data-year></span> <span data-text="footer.copyright"></span></p>
-        <a href="privacy.html" data-text="footer.privacy"></a>
-      </div>
-    </footer>
+    <footer class="footer" data-shell="footer"></footer>
   </main>
 
-  <!-- Скрипты: здесь нет 3D, поэтому three.js и scene.js не подключаем -->
+  <!-- Скрипты: здесь нет 3D и плавного скролла — three.js, scene.js и Lenis
+       не грузим, страница открывается быстрее, а прокрутка без задержки -->
   <script src="libs/gsap.min.js"></script>
   <script src="libs/ScrollTrigger.min.js"></script>
-  <script src="libs/lenis.min.js"></script>
 
   <script src="js/data.js"></script>
   <script src="js/ui.js"></script>

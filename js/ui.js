@@ -1,10 +1,13 @@
 /* ==========================================================================
-   ui.js — интерфейс «Дарго» (общий для index.html и collections.html)
+   ui.js — интерфейс «Дарго» (общий для ВСЕХ страниц сайта)
    1. Утилиты и форматирование цен
-   2. Рендер контента из data.js (тексты, меню, шаги, маркиза, подборки, FAQ)
+   2. Рендер контента из data.js: шапка и подвал (одинаковые на всех страницах),
+      тексты, меню, шаги, маркиза, подборки, разделы, FAQ.
+      Страница со своим контентом (pages.js, quiz.js) регистрирует
+      window.DargoPage(U) — он вызывается здесь, до подстановки текстов.
    3. Появление страницы: прелоадер (первый визит) или шторка (повторный/переход)
    4. Переходы между страницами: «свет из коробки» заливает экран
-   5. Коробка на главной: наведение и клик (связь с scene.js)
+   5. Коробка на главной: наведение и РАСПАКОВКА (связь с scene.js)
    6. Кастомный курсор
    7. Магнитные кнопки
    8. Tilt-эффект карточек
@@ -76,11 +79,56 @@
   var SPARK_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 0c1.5 11 7.5 17 20 20-12.5 3-18.5 9-20 20-1.5-11-7.5-17-20-20 12.5-3 18.5-9 20-20z"/></svg>';
   var ARROW_SVG = '<svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  // Ссылка из меню с учётом страницы: на подборках якоря ведут на главную
+  // Ссылка из меню с учётом страницы: не на главной якоря «#…» ведут на главную
   function navHref(href) {
     if (page !== 'home' && href.charAt(0) === '#') return 'index.html' + href;
-    if (page === 'collections' && href === 'collections.html') return '#top';
     return href;
+  }
+  // Какой пункт меню подсветить (страница одной подборки — это «Подборки»)
+  var navPage = page === 'collection' ? 'collections' : page;
+
+  // Адрес страницы подборки и анкеты с выбранным направлением
+  function collHref(id) { return 'collection.html?c=' + encodeURIComponent(id); }
+  function quizHref(id) { return 'quiz.html' + (id ? '?c=' + encodeURIComponent(id) : ''); }
+
+  /* Шапка и подвал одинаковые на всех страницах — вставляем их из одного места.
+     В разметке страницы: <header class="header" id="header" data-shell="header"></header>
+     и <footer class="footer" data-shell="footer"></footer>. */
+  function renderShell() {
+    var home = page === 'home' ? '#hero' : 'index.html';
+    var header = $('[data-shell="header"]');
+    if (header) {
+      header.innerHTML =
+        '<div class="header__bar container">' +
+          '<a class="logo" href="' + home + '" aria-label="Дарго — на главную">' +
+            '<span class="logo__mark" aria-hidden="true"></span><span class="logo__text" data-text="brand.name"></span></a>' +
+          '<nav class="nav" id="mainNav" aria-label="Основное меню">' +
+            '<ul class="nav__list" data-nav></ul>' +
+            '<a class="btn btn--dark nav__cta" href="quiz.html" data-text="ui.cta"></a>' +
+          '</nav>' +
+          '<a class="btn btn--dark header__cta" href="quiz.html" data-magnetic="0.4"><span class="btn__label" data-text="ui.cta"></span></a>' +
+          '<button class="burger" type="button" aria-expanded="false" aria-controls="mainNav">' +
+            '<span class="burger__lines" aria-hidden="true"><span></span><span></span></span>' +
+            '<span class="visually-hidden">Открыть меню</span></button>' +
+        '</div>';
+    }
+    var footer = $('[data-shell="footer"]');
+    if (footer) {
+      footer.innerHTML =
+        '<div class="container footer__inner">' +
+          '<div class="footer__about">' +
+            '<a class="logo logo--light" href="' + home + '"><span class="logo__mark" aria-hidden="true"></span><span class="logo__text" data-text="brand.name"></span></a>' +
+            '<p data-text="footer.about"></p>' +
+            '<p class="footer__muted" data-text="footer.contacts"></p>' +
+          '</div>' +
+          '<nav aria-label="Меню в подвале"><ul class="footer__nav" data-nav></ul></nav>' +
+        '</div>' +
+        '<p class="footer__word" aria-hidden="true" data-text="brand.name"></p>' +
+        '<div class="container footer__bottom">' +
+          '<p>© <span data-year></span> <span data-text="footer.copyright"></span></p>' +
+          '<a href="privacy.html" data-text="footer.privacy"></a>' +
+        '</div>';
+    }
   }
 
   function renderLines(el, lines) {
@@ -89,6 +137,14 @@
   }
 
   function render() {
+    renderShell();
+
+    // Контент конкретной страницы (pages.js / quiz.js) — до подстановки текстов
+    if (typeof window.DargoPage === 'function') {
+      window.DargoPage({ D: D, page: page, get: get, tpl: tpl, rich: rich, plain: plain, escapeHtml: escapeHtml,
+        formatPrice: formatPrice, collHref: collHref, quizHref: quizHref, $: $, $$: $$, ARROW_SVG: ARROW_SVG });
+    }
+
     // Тексты по data-text и подписи для скринридеров по data-aria
     $$('[data-text]').forEach(function (el) {
       var v = get(D, el.getAttribute('data-text'));
@@ -108,7 +164,7 @@
     // Меню (в шапке и в подвале)
     $$('[data-nav]').forEach(function (ul) {
       ul.innerHTML = (D.nav || []).map(function (item) {
-        var current = page === 'collections' && item.href === 'collections.html';
+        var current = item.page && item.page === navPage;
         return '<li><a href="' + escapeHtml(navHref(item.href)) + '"' + (current ? ' aria-current="page"' : '') + '>' +
           escapeHtml(item.label) + '</a></li>';
       }).join('');
@@ -164,7 +220,7 @@
     if (teasers) {
       teasers.innerHTML = items.map(function (it) {
         return '<li class="teaser" data-tilt="6">' +
-          '<a class="teaser__link" href="collections.html#' + escapeHtml(it.id) + '" data-cursor="' + escapeHtml(get(D, 'ui.cursorOpen') || 'Открыть') + '">' +
+          '<a class="teaser__link" href="' + escapeHtml(collHref(it.id)) + '" data-cursor="' + escapeHtml(get(D, 'ui.cursorOpen') || 'Открыть') + '">' +
             '<span class="teaser__media"><img src="' + escapeHtml(it.image) + '" alt="' + escapeHtml(it.alt || '') + '" loading="lazy" decoding="async" width="480" height="480"></span>' +
             '<span class="teaser__num">' + escapeHtml(it.num) + '</span>' +
             '<span class="teaser__title">' + rich(it.short || it.title) + '</span>' +
@@ -196,12 +252,56 @@
               '<div><dt>' + rich(C.whyLabel || 'Чем интересно') + '</dt><dd>' + rich(it.why) + '</dd></div>' +
             '</dl>' +
             (it.tags ? '<ul class="coll__tags">' + it.tags.map(function (t) { return '<li>' + rich(t) + '</li>'; }).join('') + '</ul>' : '') +
-            '<a class="btn btn--dark coll__cta" href="index.html#quiz" data-magnetic="0.3"><span class="btn__label">' + rich(C.cta || 'Собрать такой подарок') + '</span><span class="btn__icon" aria-hidden="true">' + ARROW_SVG + '</span></a>' +
+            '<div class="coll__actions">' +
+              '<a class="btn btn--dark coll__cta" href="' + escapeHtml(collHref(it.id)) + '" data-magnetic="0.3"><span class="btn__label">' + rich(C.more || 'Подробнее') + '</span><span class="btn__icon" aria-hidden="true">' + ARROW_SVG + '</span></a>' +
+              '<a class="btn btn--ghost coll__cta" href="' + escapeHtml(quizHref(it.id)) + '" data-magnetic="0.2"><span class="btn__label">' + rich(C.cta || 'Собрать такой подарок') + '</span></a>' +
+            '</div>' +
           '</div>' +
         '</li>';
       }).join('');
       var total = $('[data-gallery-total]');
       if (total) total.textContent = String(items.length).padStart(2, '0');
+    }
+
+    // Главная: разделы сайта — карточки-ссылки на страницы
+    var dir = $('[data-sections]');
+    var SEC = D.sections || {};
+    if (dir && SEC.items) {
+      dir.innerHTML = SEC.items.map(function (it) {
+        return '<li class="dir__item' + (it.dark ? ' dir__item--main' : '') + '">' +
+          '<a class="dir__card' + (it.dark ? ' dir__card--dark' : '') + '" href="' + escapeHtml(it.href) + '">' +
+            '<span class="dir__num">' + escapeHtml(it.num) + '</span>' +
+            '<span class="dir__title">' + rich(it.title) + '</span>' +
+            '<span class="dir__text">' + rich(it.text) + '</span>' +
+            '<span class="dir__arrow" aria-hidden="true">' + ARROW_SVG + '</span>' +
+          '</a></li>';
+      }).join('');
+    }
+
+    // Распаковка на главной: список отделений слева и ссылки над отделениями 3D-коробки
+    var U = D.unbox || {};
+    var slots = (U.slots || []).map(function (id) {
+      return items.filter(function (it) { return it.id === id; })[0];
+    }).filter(Boolean);
+    var ulist = $('[data-unbox-list]');
+    if (ulist) {
+      ulist.innerHTML = slots.map(function (it, i) {
+        return '<li><a class="unbox__row" href="' + escapeHtml(collHref(it.id)) + '" data-slot-link="' + i + '">' +
+          '<span class="unbox__num">' + escapeHtml(it.num) + '</span>' +
+          '<span class="unbox__name"><span class="unbox__full">' + rich(it.title) + '</span>' +
+            '<span class="unbox__short">' + rich(it.short || it.title) + '</span>' +
+            (it.tags ? '<small>' + it.tags.map(escapeHtml).join(' · ') + '</small>' : '') + '</span>' +
+          '<span class="unbox__go" aria-hidden="true">' + ARROW_SVG + '</span>' +
+        '</a></li>';
+      }).join('');
+    }
+    var slotWrap = $('[data-slots]');
+    if (slotWrap) {
+      slotWrap.innerHTML = slots.map(function (it, i) {
+        return '<a class="slot-hit" href="' + escapeHtml(collHref(it.id)) + '" data-slot="' + i + '" tabindex="-1" aria-hidden="true"' +
+          ' data-cursor="' + escapeHtml(U.open || 'Открыть') + '">' +
+          '<span class="slot-hit__label"><b>' + escapeHtml(it.num) + '</b><span class="slot-hit__text">' + rich(it.short || it.title) + '</span></span></a>';
+      }).join('');
     }
 
     // FAQ
@@ -361,13 +461,19 @@
       if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
       var href = a.getAttribute('href');
       if (!href || href.charAt(0) === '#' || /^[a-z]+:/i.test(href)) return; // якоря и внешние ссылки — не наши
-      if (!/\.html(#.*)?$/.test(href)) return;
+      if (!/\.html([?#].*)?$/.test(href)) return;
+
+      // Клик по 3D-коробке (или её картинке без 3D) — не переход, а распаковка
+      if (a.hasAttribute('data-box-hit') || a.classList.contains('hero__fallback')) {
+        if (unboxApi) { e.preventDefault(); unboxApi.open(); return; }
+      }
       e.preventDefault();
 
-      // Клик по 3D-коробке: сначала коробка открывается, камера «влетает» внутрь
-      if (a.hasAttribute('data-box-hit') && scene()) {
-        var delay = scene().open();
-        var pt = scene().screenPoint() || { x: e.clientX, y: e.clientY };
+      // Отделение распакованной коробки: камера «ныряет» в него, свет — из его центра
+      var slot = a.getAttribute('data-slot') != null ? a.getAttribute('data-slot') : a.getAttribute('data-slot-link');
+      if (slot != null && scene() && scene().isUnboxed && scene().isUnboxed()) {
+        var delay = scene().dive(+slot);
+        var pt = scene().slotPoint(+slot) || { x: e.clientX, y: e.clientY };
         go(href, { x: pt.x, y: pt.y, delay: delay });
         return;
       }
@@ -387,6 +493,7 @@
         tEl.classList.remove('is-active');
         if (hasGsap) gsap.set([tFill, tWord], { clearProps: 'all' });
       }
+      if (unboxApi) unboxApi.close(true);
       var l = lenis();
       if (l) l.start();
       if (scene() && scene().reset) scene().reset();
@@ -395,17 +502,93 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. Коробка на главной: невидимая ссылка [data-box-hit] поверх 3D
+     5. Коробка на главной.
+        Наведение — крышка приподнимается. Клик — РАСПАКОВКА: крышка улетает,
+        стенки раскладываются, внутри 4 отделения. Слева вместо заголовка —
+        список отделений; наведение на строку подсвечивает отделение в 3D и наоборот.
+        Закрыть: кнопка «Собрать коробку», Esc или клик мимо коробки.
      ------------------------------------------------------------------------ */
+  var unboxApi = null;
+
   function initBox() {
     var hit = $('[data-box-hit]');
-    if (!hit) return;
+    var panel = $('[data-unbox]');
+    if (!hit && !panel) return;
     function on() { if (scene()) scene().setHover(true); }
     function off() { if (scene()) scene().setHover(false); }
-    hit.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') on(); });
-    hit.addEventListener('pointerleave', off);
-    hit.addEventListener('focus', on);
-    hit.addEventListener('blur', off);
+    if (hit) {
+      hit.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') on(); });
+      hit.addEventListener('pointerleave', off);
+      hit.addEventListener('focus', on);
+      hit.addEventListener('blur', off);
+      var unboxLabel = get(D, 'ui.cursorUnbox');
+      if (unboxLabel) hit.setAttribute('data-cursor', unboxLabel);
+    }
+    if (!panel) return;
+
+    var rows = $$('[data-slot-link]');
+    var slotsEl = $$('[data-slot]');
+    var isOpen = false, readyTimer = 0;
+
+    function highlight(i) {
+      rows.forEach(function (r, k) { r.classList.toggle('is-hl', k === i); });
+      slotsEl.forEach(function (r, k) { r.classList.toggle('is-hl', k === i); });
+      if (scene() && scene().highlight) scene().highlight(i);
+    }
+    function bind(list) {
+      list.forEach(function (el, i) {
+        el.addEventListener('pointerenter', function () { highlight(i); });
+        el.addEventListener('pointerleave', function () { highlight(-1); });
+        el.addEventListener('focus', function () { highlight(i); });
+        el.addEventListener('blur', function () { highlight(-1); });
+      });
+    }
+    bind(rows);
+    bind(slotsEl);
+
+    function open() {
+      if (isOpen) return;
+      isOpen = true;
+      off();
+      var dur = scene() && scene().unbox ? scene().unbox(true) : 0;
+      root.classList.add('is-unboxed');
+      panel.setAttribute('aria-hidden', 'false');
+      // Коробка живёт в первом экране: если страницу чуть прокрутили — возвращаемся наверх
+      var l = lenis();
+      if (window.scrollY > 0) {
+        if (l) l.scrollTo(0, { immediate: true, force: true });
+        else window.scrollTo(0, 0);
+      }
+      if (l) l.stop();
+      // Ссылки над отделениями включаем, когда стенки уже разложились
+      clearTimeout(readyTimer);
+      readyTimer = setTimeout(function () {
+        root.classList.add('is-unboxed-ready');
+      }, Math.max(0, dur * 1000 - 500));
+      setTimeout(function () { if (rows[0] && isOpen) rows[0].focus({ preventScroll: true }); }, 400);
+    }
+    function close(instant) {
+      if (!isOpen) return;
+      isOpen = false;
+      clearTimeout(readyTimer);
+      highlight(-1);
+      root.classList.remove('is-unboxed', 'is-unboxed-ready');
+      panel.setAttribute('aria-hidden', 'true');
+      if (!instant && scene() && scene().unbox) scene().unbox(false);
+      var l = lenis();
+      if (l) l.start();
+      if (!instant && hit) hit.focus({ preventScroll: true });
+    }
+    unboxApi = { open: open, close: close };
+
+    $$('[data-unbox-close]').forEach(function (b) { b.addEventListener('click', function () { close(); }); });
+    doc.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen) close(); });
+    // Клик по пустому месту (не по панели, коробке-отделению или шапке) — собрать коробку
+    doc.addEventListener('click', function (e) {
+      if (!isOpen || !root.classList.contains('is-unboxed-ready')) return;
+      if (e.target.closest('[data-unbox], [data-slot], .header, a, button')) return;
+      close();
+    });
   }
 
   /* ------------------------------------------------------------------------

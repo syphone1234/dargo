@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru" class="no-js" data-page="packaging">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Упаковка — Дарго</title>
+  <meta name="description" content="Упаковка ручной работы: жёсткая коробка, атласная лента и открытка от руки. Цена одна для любого размера.">
+  <meta name="theme-color" content="#E9DFD3">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='8' y='26' width='48' height='32' rx='5' fill='%233A2A22'/%3E%3Crect x='5' y='18' width='54' height='12' rx='4' fill='%233A2A22'/%3E%3Crect x='29' y='18' width='6' height='40' fill='%23D8B57A'/%3E%3Cpath d='M32 18c-6-11-19-8-11 0zM32 18c6-11 19-8 11 0z' fill='%23D8B57A'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <!-- На внутренние страницы всегда «въезжаем» из света: шторка сразу закрыта и открывается -->
+  <script>
+    (function (d) {
+      var c = d.documentElement;
+      c.className = c.className.replace('no-js', 'js') + ' is-arriving';
+    })(document);
+  </script>
+</head>
+
+<!-- =========================================================================
+     packaging.html — упаковка: что входит, «примерочная» цветов коробки и ленты, цена.
+     Вся разметка контента собирается в js/pages.js из данных js/data.js.
+     Скрипты: только GSAP + ScrollTrigger (появление блоков). Без 3D и Lenis —
+     страница лёгкая и открывается быстро.
+     ========================================================================= -->
+<body>
+
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <div class="transition" aria-hidden="true">
+    <div class="transition__fill"><span class="transition__word" data-text="brand.name"></span></div>
+  </div>
+
+  <div class="cursor" aria-hidden="true">
+    <div class="cursor__ring"><div class="cursor__circle"></div><span class="cursor__label"></span></div>
+    <div class="cursor__dot"></div>
+  </div>
+
+  <header class="header" id="header" data-shell="header"></header>
+
+  <main id="main" tabindex="-1" data-page-root></main>
+
+  <footer class="footer" data-shell="footer"></footer>
+
+  <script src="libs/gsap.min.js"></script>
+  <script src="libs/ScrollTrigger.min.js"></script>
+
+  <script src="js/data.js"></script>
+  <script src="js/pages.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/scroll.js"></script>
+</body>
+</html>
