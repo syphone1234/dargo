@@ -120,7 +120,6 @@
     aa: !low && (high || !isMobile),
     dust: (SC.dust === false || reduced || low) ? 0 : (isMobile ? 16 : 40),
     segs: (isMobile || low) ? 40 : 72,     // сегменты лент банта
-    tex: (isMobile || low) ? 256 : 512,    // плитка бумаги
     top: (isMobile || low) ? 1024 : 2048   // текстура крышки (крупная — без пикселей)
   };
 
@@ -174,7 +173,7 @@
   // Конструктор коробки (общий с 3D-примерочной, js/boxkit.js): размеры,
   // материалы, текстуры, крышка с лентой и бантом
   var K = window.DargoKit(THREE, renderer, {
-    tex: Q.tex, top: Q.top, segs: Q.segs,
+    top: Q.top, segs: Q.segs,
     box: (SC.boxPalette || ['#2A211C'])[0],
     ribbon: (SC.ribbonPalette || ['#1F2A55'])[0],
     plate: SC.plate, foil: SC.foil,
@@ -248,7 +247,7 @@
   var ribbonPalette = (SC.ribbonPalette || ['#1F2A55', '#D9C3A0', '#A85A43', '#1F2A55']).map(function (c) { return new THREE.Color(c); });
   var WHITE = new THREE.Color(0xffffff);
 
-  // Кожа, верх крышки, табличка, атлас — общие с примерочной (boxkit.js)
+  // Матовая бумага, верх крышки, табличка, атлас — общие с примерочной (boxkit.js)
   var boxMat = K.mats.box;
   var lidTopMat = K.mats.lidTop;
   var ribbonMat = K.mats.ribbon;

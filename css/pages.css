@@ -157,12 +157,14 @@
    пятна — это цвет под радиальной маской, браузеру не нужно ничего пересчитывать */
 .studio {
   --box: #1C1613; --ribbon: #2B3A73;
-  position: relative; isolation: isolate; overflow: hidden;
+  position: relative; isolation: isolate;
+  /* clip, а не только hidden: студию нельзя «прокрутить» вбок фокусом или кликом */
+  overflow: hidden; overflow: clip;
   margin: 0 clamp(8px, 1.5vw, 20px);
   border-radius: var(--r-xl);
   background: radial-gradient(120% 90% at 30% 20%, #EFE6DB, #DDD0C1 70%, #D3C4B3);
 }
-.studio__bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.studio__bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; border-radius: inherit; }
 .studio__blob {
   position: absolute; border-radius: 50%;
   -webkit-mask-image: radial-gradient(closest-side, #000 0%, rgba(0, 0, 0, .5) 45%, transparent 100%);
@@ -194,6 +196,9 @@
   cursor: grab; touch-action: pan-y;   /* по вертикали страница прокручивается, по горизонтали — крутим коробку */
 }
 .fitting.is-dragging .fitting__canvas { cursor: grabbing; }
+/* 3D собирается чуть позже рисунка (js/fitting.js) — проявляется плавно */
+.has-fitting .fitting__canvas { animation: fit-in .6s var(--ease-out) both; }
+@keyframes fit-in { from { opacity: 0; } }
 .has-fitting .fitting .pk-box { display: none; }   /* 3D работает — рисунок не нужен */
 
 .fitting__hint {

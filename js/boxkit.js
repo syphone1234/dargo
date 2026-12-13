@@ -8,14 +8,14 @@
    • размеры коробки (dims);
    • помощники геометрии: скруглённый блок, U-профиль ленты, лента вдоль кривой,
      склейка геометрий в одну (меньше вызовов отрисовки);
-   • процедурные текстуры: гладкая матовая бумага, верх крышки со скошенными швами,
+   • процедурные текстуры: верх крышки со скошенными швами (сама бумага однотонная),
      табличка «ДАРГО», золотое тиснение, мягкие градиенты;
    • материалы (матовая бумага soft-touch, атлас с «тканевым» отливом, шампань, золото);
    • крышка целиком: корпус, верх, табличка, лента с бантом и мягкой тенью;
    • «студия» для отражений (вместо HDR-файла).
 
    Использование:
-     var K = DargoKit(THREE, renderer, { tex: 512, top: 2048, segs: 72, box: '#2A211C', ribbon: '#1F2A55' });
+     var K = DargoKit(THREE, renderer, { top: 2048, segs: 72, box: '#2A211C', ribbon: '#1F2A55' });
      var lid = K.buildLid();            // { group, mesh, ribbon }
      scene.environment = K.buildEnvironment();
      K.refreshText();                   // после загрузки шрифтов — перерисовать надписи
@@ -43,7 +43,6 @@
   function DargoKit(THREE, renderer, opts) {
     opts = opts || {};
     var G = opts.dims || dims();
-    var texSize = opts.tex || 512;        // плитка бумаги
     var topSize = opts.top || 2048;       // текстура верха крышки (крупная — без пикселей)
     var segs = opts.segs || 72;           // сегменты лент банта
     var plateText = opts.plateText || 'ДАРГО';
@@ -215,38 +214,13 @@
     }
     function maxAniso() { return Math.min(8, renderer.capabilities.getMaxAnisotropy()); }
 
-    // «Кожа»: бесшовный шум из двух масштабов (крупные «зёрна» + мелкие поры).
-    // Светлая (≈ белая) — цвет даёт материал, поэтому коробку можно перекрашивать.
-    // Гладкая матовая бумага (soft-touch): почти ровный тон без зерна и рельефа.
-    // Едва заметные крупные «облака» (±1–2 тона) нужны, чтобы поверхность не
-    // выглядела пластиковой, а лёгкий шум убирает полосы в плавных переходах света
-    var paperCanvas;
-    function paperTexture(size) {
-      var c = makeCanvas(size, size), g = c.getContext('2d');
-      var img = g.createImageData(size, size), data = img.data;
-      var n = Math.max(4, Math.round(size / 64)), a = new Float32Array(n * n);
-      for (var k = 0; k < a.length; k++) a[k] = rand();
-      function sample(x, y) {              // билинейная выборка с «заворотом» (бесшовно)
-        var fx = x * n / size, fy = y * n / size;
-        var x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
-        var x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
-        x0 %= n; y0 %= n;
-        tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
-        return (a[y0 * n + x0] * (1 - tx) + a[y0 * n + x1] * tx) * (1 - ty) + (a[y1 * n + x0] * (1 - tx) + a[y1 * n + x1] * tx) * ty;
-      }
-      for (var y = 0; y < size; y++) {
-        for (var x = 0; x < size; x++) {
-          var v = 241 + sample(x, y) * 3 + (rand() - 0.5) * 1.2;
-          var o = (y * size + x) * 4;
-          data[o] = data[o + 1] = data[o + 2] = v; data[o + 3] = 255;
-        }
-      }
-      g.putImageData(img, 0, 0);
-      paperCanvas = c;
+    // Однотонная текстура 1×1: ровный цвет без всякой фактуры
+    function flatTexture(hex) {
+      var c = makeCanvas(1, 1), g = c.getContext('2d');
+      g.fillStyle = hex;
+      g.fillRect(0, 0, 1, 1);
       var tex = new THREE.CanvasTexture(c);
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = maxAniso();
       return tex;
     }
 
@@ -277,11 +251,12 @@
       chars.forEach(function (ch, i) { g.fillText(ch, x, y); x += widths[i] + spacing; });
     }
 
-    // Верх крышки: гладкая бумага + 4 скошенных шва от углов к табличке + кромка
+    // Верх крышки: ровная заливка (цвет даёт материал) + 4 скошенных шва от углов
+    // к табличке + кромка. Никакой фактуры — поверхность гладкая и однотонная
     function drawLidTop(g, w, h) {
       var k = w / (G.LW - 0.07);             // пикселей в одной единице сцены
       var s = w / 2048;                      // масштаб толщины линий
-      g.fillStyle = paperCanvas ? g.createPattern(paperCanvas, 'repeat') : '#f1f1f1';
+      g.fillStyle = '#f1f1f1';
       g.fillRect(0, 0, w, h);
 
       var cx = w / 2 + G.PX * k, cy = h / 2;   // центр таблички (смещён влево)
@@ -426,15 +401,17 @@
        ------------------------------------------------------------------------ */
     var boxColor = new THREE.Color(opts.box || '#2A211C');
 
-    // Гладкая матовая бумага soft-touch: без рельефа, блик широкий и мягкий
-    var paper = paperTexture(texSize);
-    paper.repeat.set(0.5, 0.5);
+    // Гладкая матовая бумага soft-touch: один ровный цвет, без текстуры
+    // и рельефа; блик широкий и мягкий
+    // Карта — один пиксель тона #f1f1f1: тот же множитель цвета, что у заливки
+    // верха крышки, поэтому стенки и крышка всегда одного оттенка
     var boxMat = new THREE.MeshStandardMaterial({
       color: boxColor.clone(),
-      map: paper,
+      map: flatTexture('#f1f1f1'),
       roughness: 0.7,            // матовая: свет растекается, а не бликует
       metalness: 0,
-      envMapIntensity: 0.7
+      envMapIntensity: 0.7,
+      dithering: true            // без «ступенек» в плавных переходах света
     });
     // Верх крышки: 4 скошенные панели, кромка по краю, углубление под табличку
     var topTex = textTexture(topSize, Math.round(topSize * (G.LD - 0.07) / (G.LW - 0.07)), drawLidTop);
@@ -442,9 +419,10 @@
       color: boxColor.clone(),
       map: topTex,
       bumpMap: topTex,
-      bumpScale: 0.3,            // рельеф только у швов и кромки — сама бумага гладкая
-      roughness: 0.68,
-      envMapIntensity: 0.72
+      bumpScale: 0.22,           // заливка ровная — рельеф есть только у швов и кромки
+      roughness: 0.7,
+      envMapIntensity: 0.7,
+      dithering: true
     });
     // Табличка цвета шампань с тиснением
     var plateMat = new THREE.MeshStandardMaterial({

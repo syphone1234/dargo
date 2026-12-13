@@ -7,8 +7,8 @@
   <meta name="description" content="Анкета dargo: шесть вопросов о получателе — и сразу подборка вещей, которые подойдут.">
   <meta name="theme-color" content="#E9DFD3">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231C1613'/%3E%3Cpath d='M32 32 32 7 26.5 26.5Z' fill='%23F6E3B8'/%3E%3Cpath d='M32 32 32 7 37.5 26.5Z' fill='%23E3C48E'/%3E%3Cpath d='M32 32 57 32 37.5 26.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 57 32 37.5 37.5Z' fill='%239A7443'/%3E%3Cpath d='M32 32 32 57 37.5 37.5Z' fill='%237A5A33'/%3E%3Cpath d='M32 32 32 57 26.5 37.5Z' fill='%23B08750'/%3E%3Cpath d='M32 32 7 32 26.5 37.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 7 32 26.5 26.5Z' fill='%23EED39F'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/quiz.css">
+  <link rel="stylesheet" href="css/style.css?v=20261213">
+  <link rel="stylesheet" href="css/quiz.css?v=20261213">
   <script>
     (function (d) {
       var c = d.documentElement;
@@ -31,6 +31,8 @@
   <div class="transition" aria-hidden="true">
     <div class="transition__fill"><span class="transition__word" data-text="brand.logo"></span></div>
   </div>
+  <!-- «dargo» пишется пером — раньше остальных скриптов, чтобы писалось во время загрузки -->
+  <script src="js/word.js?v=20261213"></script>
 
   <div class="cursor" aria-hidden="true">
     <div class="cursor__ring"><div class="cursor__circle"></div><span class="cursor__label"></span></div>
@@ -53,8 +55,8 @@
 
   <script src="libs/gsap.min.js"></script>
 
-  <script src="js/data.js"></script>
-  <script src="js/quiz.js"></script>
-  <script src="js/ui.js"></script>
+  <script src="js/data.js?v=20261213"></script>
+  <script src="js/quiz.js?v=20261213"></script>
+  <script src="js/ui.js?v=20261213"></script>
 </body>
 </html>
