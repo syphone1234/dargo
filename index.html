@@ -8,14 +8,27 @@
   <meta name="theme-color" content="#E9DFD3">
   <!-- Иконка вкладки: встроенный SVG, без внешних файлов -->
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231C1613'/%3E%3Cpath d='M32 32 32 7 26.5 26.5Z' fill='%23F6E3B8'/%3E%3Cpath d='M32 32 32 7 37.5 26.5Z' fill='%23E3C48E'/%3E%3Cpath d='M32 32 57 32 37.5 26.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 57 32 37.5 37.5Z' fill='%239A7443'/%3E%3Cpath d='M32 32 32 57 37.5 37.5Z' fill='%237A5A33'/%3E%3Cpath d='M32 32 32 57 26.5 37.5Z' fill='%23B08750'/%3E%3Cpath d='M32 32 7 32 26.5 37.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 7 32 26.5 26.5Z' fill='%23EED39F'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=20261213">
+  <link rel="stylesheet" href="css/style.css?v=20261214">
   <!-- До отрисовки: помечаем, что JS включён; при повторном визите вместо
-       прелоадера будет короткая шторка (класс is-arriving) -->
+       прелоадера будет короткая шторка (класс is-arriving).
+       Вернулись назад — без шторки, сразу (is-back); если коробка была
+       распакована — сразу распакованной, в тёмной сцене (is-unboxed) -->
   <script>
     (function (d) {
-      var c = d.documentElement;
-      c.className = c.className.replace('no-js', 'js');
-      try { if (sessionStorage.getItem('dargo-visited')) c.className += ' is-arriving'; } catch (e) {}
+      var c = d.documentElement, cls = ' js', back = false;
+      try {
+        back = sessionStorage.getItem('dargo-back') === '1';
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (nav && nav.type === 'back_forward') back = true;
+        if (back) {
+          cls += ' is-back';
+          var home = JSON.parse(sessionStorage.getItem('dargo-home') || 'null');
+          if (home && home.unboxed) cls += ' is-unboxed is-unboxed-ready is-static';
+        } else if (sessionStorage.getItem('dargo-visited')) {
+          cls += ' is-arriving';
+        }
+      } catch (e) {}
+      c.className = c.className.replace('no-js', '') + cls;
     })(document);
   </script>
 </head>
@@ -52,7 +65,7 @@
     <div class="transition__fill"><span class="transition__word" data-text="brand.logo"></span></div>
   </div>
   <!-- «dargo» пишется пером — раньше остальных скриптов, чтобы писалось во время загрузки -->
-  <script src="js/word.js?v=20261213"></script>
+  <script src="js/word.js?v=20261214"></script>
 
   <!-- Кастомный курсор (только для мыши). Логика: ui.js → initCursor() -->
   <div class="cursor" aria-hidden="true">
@@ -66,6 +79,8 @@
 
   <!-- Мягкий тёплый ореол за коробкой (статичный — не тратит FPS) -->
   <div class="halo" aria-hidden="true"></div>
+  <!-- Тёмная «сцена» распаковки: плавно проявляется, когда коробку открыли -->
+  <div class="stage-dark" aria-hidden="true"></div>
 
   <!-- WebGL-канвас: фиксирован за контентом hero и «Как это работает». Логика: scene.js -->
   <canvas id="scene" class="scene" aria-hidden="true"></canvas>
@@ -115,16 +130,16 @@
         </span>
       </a>
 
-      <!-- РАСПАКОВКА: панель вместо заголовка, пока коробка раскрыта.
-           Список отделений (data.js → unbox.slots) генерирует ui.js -->
-      <div class="unbox" data-unbox aria-hidden="true">
+      <!-- РАСПАКОВКА: экран темнеет, коробка в центре. Слева вверху — текст об
+           отделении под курсором (название пишется «пером», ui.js → initBox),
+           слева внизу — кнопки. Тексты: data.js → unbox.
+           Список отделений виден только без 3D (рядом с картинкой коробки). -->
+      <div class="unbox" data-unbox aria-hidden="true" tabindex="-1">
         <div class="container unbox__inner">
-          <p class="eyebrow" data-text="unbox.eyebrow"></p>
-          <h2 class="unbox__title" data-text="unbox.title"></h2>
-          <p class="unbox__lead" data-text="unbox.lead"></p>
+          <div class="unbox__info" data-unbox-info aria-live="polite"></div>
           <ol class="unbox__list" data-unbox-list></ol>
           <div class="unbox__actions">
-            <a class="btn btn--dark" href="collections.html" data-magnetic="0.3">
+            <a class="btn btn--light" href="collections.html" data-magnetic="0.3">
               <span class="btn__label" data-text="unbox.all"></span>
               <span class="btn__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </a>
@@ -249,10 +264,10 @@
   <script src="libs/ScrollTrigger.min.js"></script>
   <script src="libs/lenis.min.js"></script>
 
-  <script src="js/data.js?v=20261213"></script>
-  <script src="js/ui.js?v=20261213"></script>
-  <script src="js/boxkit.js?v=20261213"></script>
-  <script src="js/scene.js?v=20261213"></script>
-  <script src="js/scroll.js?v=20261213"></script>
+  <script src="js/data.js?v=20261214"></script>
+  <script src="js/ui.js?v=20261214"></script>
+  <script src="js/boxkit.js?v=20261214"></script>
+  <script src="js/scene.js?v=20261214"></script>
+  <script src="js/scroll.js?v=20261214"></script>
 </body>
 </html>

@@ -6,8 +6,11 @@
       Страница со своим контентом (pages.js, quiz.js) регистрирует
       window.DargoPage(U) — он вызывается здесь, до подстановки текстов.
    3. Появление страницы: прелоадер (первый визит) или шторка (повторный/переход)
-   4. Переходы между страницами: «свет из коробки» заливает экран
-   5. Коробка на главной: наведение и РАСПАКОВКА (связь с scene.js)
+   4. Переходы между страницами: «свет из коробки» заливает экран;
+      шаг назад (ссылка на прошлую страницу, «×» анкеты, кнопка браузера) —
+      сразу, без шторки, с той же прокруткой и состоянием коробки
+   5. Коробка на главной: наведение и РАСПАКОВКА (связь с scene.js):
+      тёмная сцена, текст об отделении «пером», касание — подсветить, второе — открыть
    6. Кастомный курсор
    7. Магнитные кнопки
    8. Tilt-эффект карточек
@@ -68,6 +71,61 @@
 
   function scene() { return window.DargoScene; }
   function lenis() { return window.DargoScroll && window.DargoScroll.lenis; }
+
+  /* ------------------------------------------------------------------------
+     История переходов внутри сайта (sessionStorage 'dargo-stack')
+     Нужна, чтобы шаг назад был настоящим шагом назад: history.back()
+     сразу возвращает прошлую страницу — без шторки dargo, с той же
+     прокруткой (scroll.js) и с той же коробкой на главной.
+     Класс <html> is-back ставит скрипт в <head>: «пришли назад».
+     ------------------------------------------------------------------------ */
+  var backArrival = root.classList.contains('is-back');
+  var here = pageKey(window.location.href);
+  var stack = readStack();
+
+  // «collection.html?c=story» — имя файла и параметры, без #якоря
+  function pageKey(href) {
+    try {
+      var u = new URL(href, window.location.href);
+      return (u.pathname.split('/').pop() || 'index.html') + u.search;
+    } catch (e) { return ''; }
+  }
+  function readStack() {
+    try { return JSON.parse(sessionStorage.getItem('dargo-stack') || '[]') || []; } catch (e) { return []; }
+  }
+  function saveStack() {
+    try { sessionStorage.setItem('dargo-stack', JSON.stringify(stack.slice(-30))); } catch (e) { /* не страшно */ }
+  }
+  // Пришли на страницу: назад — обрезаем историю до неё, вперёд — дописываем
+  function noteArrival(back) {
+    var i = stack.lastIndexOf(here);
+    if (back && i >= 0) stack = stack.slice(0, i + 1);
+    else if (stack[stack.length - 1] !== here) stack.push(here);
+    saveStack();
+  }
+  noteArrival(backArrival);
+  try { sessionStorage.removeItem('dargo-back'); } catch (e) { /* не страшно */ }
+
+  function prevPage() { return stack.length > 1 ? stack[stack.length - 2] : null; }
+
+  // Шаг назад: браузер возвращает прошлую страницу (из памяти — мгновенно).
+  // Если вернуться некуда — обычный переход по ссылке
+  var backTimer = 0;
+  function goBack(fallback) {
+    try { sessionStorage.setItem('dargo-back', '1'); } catch (e) { /* не страшно */ }
+    history.back();
+    clearTimeout(backTimer);
+    backTimer = setTimeout(function () {
+      try { sessionStorage.removeItem('dargo-back'); } catch (e) { /* не страшно */ }
+      go(fallback);
+    }, 800);
+  }
+
+  // Уходя — запоминаем прокрутку: вернёмся ровно туда же
+  window.addEventListener('pagehide', function () {
+    clearTimeout(backTimer);
+    try { sessionStorage.setItem('dargo-pos:' + here, String(Math.round(window.scrollY))); } catch (e) { /* не страшно */ }
+  });
 
   // Делимся утилитами с другими скриптами
   window.DargoUI = { formatPrice: formatPrice, tpl: tpl, rich: rich };
@@ -282,7 +340,8 @@
       }).join('');
     }
 
-    // Распаковка на главной: список отделений слева и ссылки над отделениями 3D-коробки
+    // Распаковка на главной: ссылки-номера над отделениями 3D-коробки
+    // и список отделений (виден только без 3D)
     var U = D.unbox || {};
     var slots = (U.slots || []).map(function (id) {
       return items.filter(function (it) { return it.id === id; })[0];
@@ -302,9 +361,11 @@
     var slotWrap = $('[data-slots]');
     if (slotWrap) {
       slotWrap.innerHTML = slots.map(function (it, i) {
-        return '<a class="slot-hit" href="' + escapeHtml(collHref(it.id)) + '" data-slot="' + i + '" tabindex="-1" aria-hidden="true"' +
+        var name = get(U, 'details.' + it.id + '.title') || it.title;
+        return '<a class="slot-hit" href="' + escapeHtml(collHref(it.id)) + '" data-slot="' + i + '"' +
+          ' aria-label="' + escapeHtml((U.slotLabel ? U.slotLabel + ' ' : '') + it.num + ': ' + plain(name)) + '"' +
           ' data-cursor="' + escapeHtml(U.open || 'Открыть') + '">' +
-          '<span class="slot-hit__label"><b>' + escapeHtml(it.num) + '</b><span class="slot-hit__text">' + rich(it.short || it.title) + '</span></span></a>';
+          '<span class="slot-hit__label" aria-hidden="true">' + escapeHtml(it.num) + '</span></a>';
       }).join('');
     }
 
@@ -353,6 +414,13 @@
     var pre = $('#preloader');
     var arriving = root.classList.contains('is-arriving');
 
+    // Шаг назад: страница сразу на месте (короткое проявление — css, .is-back)
+    if (backArrival) {
+      if (pre) pre.parentNode.removeChild(pre);
+      if (word) word.reset();
+      ready();
+      return;
+    }
     if (arriving || !pre) {
       if (pre) pre.parentNode.removeChild(pre);
       arrive();
@@ -497,9 +565,17 @@
 
       // Клик по 3D-коробке (или её картинке без 3D) — не переход, а распаковка
       if (a.hasAttribute('data-box-hit') || a.classList.contains('hero__fallback')) {
-        if (unboxApi) { e.preventDefault(); unboxApi.open(); return; }
+        if (unboxApi) { e.preventDefault(); unboxApi.open(e.detail === 0); return; }
       }
       e.preventDefault();
+
+      // Ссылка на прошлую страницу или кнопка «назад» (data-back, «×» анкеты) —
+      // шаг назад: сразу, без шторки, туда же, где были
+      var prev = prevPage();
+      if (prev && !leaving && (pageKey(href) === prev || a.hasAttribute('data-back'))) {
+        goBack(href);
+        return;
+      }
 
       // Отделение распакованной коробки: камера «ныряет» в него, свет — из его центра
       var slot = a.getAttribute('data-slot') != null ? a.getAttribute('data-slot') : a.getAttribute('data-slot-link');
@@ -516,33 +592,85 @@
       });
     });
 
-    // Вернулись кнопкой «Назад» (страница восстановлена из кэша) — убираем шторку
+    // Вернулись назад, и браузер достал страницу из памяти целиком (bfcache):
+    // убираем шторку, камера «выныривает» из отделения, коробка остаётся как была
     window.addEventListener('pageshow', function (e) {
       if (!e.persisted) return;
       leaving = false;
+      clearTimeout(backTimer);
+      stack = readStack();
+      noteArrival(true);
+      try { sessionStorage.removeItem('dargo-back'); sessionStorage.removeItem('dargo-write'); } catch (err) { /* не страшно */ }
       root.classList.remove('is-arriving');
       if (tEl) {
         tEl.classList.remove('is-active');
         if (hasGsap) gsap.set([tFill, tWord], { clearProps: 'all' });
         if (word) word.reset();
       }
-      try { sessionStorage.removeItem('dargo-write'); } catch (err) { /* не страшно */ }
-      if (unboxApi) unboxApi.close(true);
+      if (scene() && scene().undive) scene().undive();
       var l = lenis();
-      if (l) l.start();
-      if (scene() && scene().reset) scene().reset();
+      if (l && !root.classList.contains('is-unboxed')) l.start();
       ready();
     });
   }
 
   /* ------------------------------------------------------------------------
      5. Коробка на главной.
-        Наведение — крышка приподнимается. Клик — РАСПАКОВКА: крышка улетает,
-        стенки раскладываются, внутри 4 отделения. Слева вместо заголовка —
-        список отделений; наведение на строку подсвечивает отделение в 3D и наоборот.
-        Закрыть: кнопка «Собрать коробку», Esc или клик мимо коробки.
+        Наведение — крышка приподнимается. Клик — РАСПАКОВКА: экран темнеет,
+        крышка улетает, стенки раскладываются, коробка выезжает в центр и растёт.
+        Наведение на отделение — его высвечивают «прожекторы снизу» (scene.js),
+        а слева вверху появляется текст о нём: название пишется «пером»
+        (penSvg / penPlay), описание проявляется по буквам.
+        На телефоне: первое касание — подсветить и рассказать, второе — открыть.
+        Закрыть: кнопка «Собрать коробку», Esc или клик по тёмному фону.
      ------------------------------------------------------------------------ */
   var unboxApi = null;
+
+  // Название «пером» — как «dargo» на шторке, только быстрее. Текст в SVG
+  // служит маской, под ней — толстая «чернильная» обводка с пунктиром.
+  // У каждой буквы свой сдвиг пунктира: буквы проявляются по очереди,
+  // каждая — движением штриха по её контуру.
+  var PEN_DASH = 900;   // длина штриха (как stroke-dasharray у .pen__ink в style.css)
+  var penN = 0;
+  function penSvg(text) {
+    var id = 'pen' + (++penN);
+    var spans = Array.from(text).map(function (ch) {
+      return '<tspan style="stroke-dashoffset:' + PEN_DASH + '">' + escapeHtml(ch) + '</tspan>';
+    }).join('');
+    return '<svg class="pen" viewBox="0 0 900 156" aria-hidden="true" focusable="false">' +
+      '<defs><linearGradient id="' + id + 'g" x1="0" x2="1" y1="0" y2="0">' +
+        '<stop offset="0" stop-color="#F7EAD0"/><stop offset=".55" stop-color="#DDBB82"/><stop offset="1" stop-color="#F2DDB6"/>' +
+      '</linearGradient>' +
+      '<clipPath id="' + id + 'c"><text class="pen__t" x="14" y="108">' + escapeHtml(text) + '</text></clipPath></defs>' +
+      '<g clip-path="url(#' + id + 'c)"><text class="pen__t pen__ink" x="14" y="108" stroke="url(#' + id + 'g)">' + spans + '</text></g>' +
+    '</svg>';
+  }
+  // Ширина рисунка — по реальной длине надписи (шрифт к этому моменту загружен)
+  function fitPen(svg) {
+    var ink = svg && $('.pen__ink', svg);
+    var w = 0;
+    try { w = ink ? ink.getComputedTextLength() : 0; } catch (e) { w = 0; }
+    if (w > 0) svg.setAttribute('viewBox', '0 0 ' + Math.ceil(w + 48) + ' 156');
+  }
+  function penPlay(svg, delay) {
+    var spans = svg ? $$('tspan', svg) : [];
+    if (!spans.length) return;
+    var per = 0.36, step = 0.05, t0 = 0;    // на букву ≈ 0.36 с, следующая — через 0.05 с
+    function frame(now) {
+      if (!svg.isConnected) return;
+      if (!t0) t0 = now + delay * 1000;
+      var t = (now - t0) / 1000, done = true;
+      for (var i = 0; i < spans.length; i++) {
+        var p = Math.min(1, Math.max(0, (t - i * step) / per));
+        p = 1 - (1 - p) * (1 - p);   // перо в конце буквы чуть замедляется
+        spans[i].style.strokeDashoffset = (PEN_DASH * (1 - p)).toFixed(1);
+        if (p < 1) done = false;
+      }
+      if (!done) requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+  function penDone(svg) { $$('tspan', svg).forEach(function (s) { s.style.strokeDashoffset = 0; }); }
 
   function initBox() {
     var hit = $('[data-box-hit]');
@@ -560,33 +688,137 @@
     }
     if (!panel) return;
 
-    var rows = $$('[data-slot-link]');
+    var U = D.unbox || {};
+    var ids = U.slots || [];
+    var info = $('[data-unbox-info]', panel);
+    var rows = $$('[data-unbox-list] [data-slot-link]');
     var slotsEl = $$('[data-slot]');
-    var isOpen = false, readyTimer = 0;
+    var meta = $('meta[name="theme-color"]');
+    var metaLight = meta ? meta.getAttribute('content') : '';
+    var lastPointer = 'mouse', armed = -1;
+    doc.addEventListener('pointerdown', function (e) { lastPointer = e.pointerType || 'mouse'; }, true);
+
+    // Шрифт для «пера» грузим заранее: к первому наведению он уже готов
+    var titles = [U.title].concat(ids.map(function (id) { return get(U, 'details.' + id + '.title') || ''; })).join(' ');
+    var fontReady = (doc.fonts && doc.fonts.load)
+      ? Promise.race([
+          doc.fonts.load('100px "Great Vibes"', plain(titles)).catch(function () {}),
+          new Promise(function (r) { setTimeout(r, 1500); })
+        ])
+      : Promise.resolve();
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(function () { $$('.pen', info).forEach(fitPen); });
+
+    /* ---------- Текст слева вверху: слои сменяют друг друга ---------- */
+    var shown = null, layerEl = null, showTimer = 0, writeTimer = 0;
+    var LEAD_AT = 0.28;   // описание начинает проявляться чуть позже названия
+
+    function layerHtml(i) {
+      var touchMode = !finePointer;
+      var d = i < 0
+        ? { title: U.title, lead: touchMode ? (U.leadTouch || U.lead) : U.lead, words: U.words }
+        : (get(U, 'details.' + ids[i]) || {});
+      var eyebrow = i < 0 ? U.eyebrow : (U.slotLabel || '') + ' ' + pad2(i + 1);
+      var title = plain(d.title || '');
+      var n = 0;
+      var lead = plain(d.lead || '').split(' ').map(function (w) {
+        return '<span class="lw">' + Array.from(w).map(function (ch) {
+          return '<span class="lc" style="--d:' + (LEAD_AT + (n++) * 0.011).toFixed(3) + 's">' + escapeHtml(ch) + '</span>';
+        }).join('') + '</span>';
+      }).join(' ');
+      var at = LEAD_AT + n * 0.011 + 0.1;
+      var words = (d.words || []).map(function (w, k) {
+        return '<span style="--d:' + (at + k * 0.09).toFixed(2) + 's">' + escapeHtml(w) + '</span>';
+      }).join('');
+      var link = i < 0 ? '' :
+        '<a class="unbox__open" href="' + escapeHtml(collHref(ids[i])) + '" data-slot-link="' + i + '" style="--d:' + (at + 0.3).toFixed(2) + 's">' +
+          escapeHtml(U.openSlot || U.open || '') + '<span class="unbox__open-icon" aria-hidden="true">' + ARROW_SVG + '</span></a>';
+      return '<p class="eyebrow unbox__eyebrow">' + escapeHtml(eyebrow) + '</p>' +
+        '<h2 class="unbox__title"><span class="visually-hidden">' + escapeHtml(title) + '</span>' + penSvg(title) + '</h2>' +
+        '<p class="unbox__lead">' + lead + '</p>' +
+        (words ? '<p class="unbox__words" aria-hidden="true">' + words + '</p>' : '') + link;
+    }
+
+    function show(i, instant) {
+      if (i === shown || !info) return;
+      shown = i;
+      var old = layerEl;
+      layerEl = doc.createElement('div');
+      layerEl.className = 'unbox__layer';
+      layerEl.innerHTML = layerHtml(i);
+      info.appendChild(layerEl);
+      var svg = $('.pen', layerEl);
+      fitPen(svg);
+      if (old) {
+        old.classList.add('is-out');
+        setTimeout(function () { if (old.parentNode) old.parentNode.removeChild(old); }, 500);
+      }
+      if (instant || reduced) {
+        layerEl.classList.add('is-in');
+        penDone(svg);
+        return;
+      }
+      var el = layerEl;
+      requestAnimationFrame(function () { requestAnimationFrame(function () { el.classList.add('is-in'); }); });
+      penPlay(svg, old ? 0.1 : 0);
+    }
+    // Курсор пересекает отделения — текст меняем, когда он задержался (без мелькания)
+    function want(i) {
+      clearTimeout(showTimer);
+      if (i === shown) return;
+      showTimer = setTimeout(function () { fontReady.then(function () { if (isOpen) show(i); }); }, 90);
+    }
+
+    // Вернулись назад к распакованной коробке (классы уже стоят из <head>)
+    var isOpen = root.classList.contains('is-unboxed'), readyTimer = 0;
+    if (isOpen) {
+      panel.setAttribute('aria-hidden', 'false');
+      if (meta) meta.setAttribute('content', '#140F0C');
+      var saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem('dargo-home') || 'null'); } catch (e) { saved = null; }
+      var slot = saved && typeof saved.slot === 'number' && saved.slot < ids.length ? saved.slot : -1;
+      fontReady.then(function () { if (isOpen && shown === null) show(slot, true); });
+    }
+    // «Без анимаций» — только на первый кадр после возврата
+    requestAnimationFrame(function () { requestAnimationFrame(function () { root.classList.remove('is-static'); }); });
+    // Уходя, запоминаем, была ли коробка распакована и о каком отделении шла речь
+    window.addEventListener('pagehide', function () {
+      try { sessionStorage.setItem('dargo-home', JSON.stringify({ unboxed: isOpen, slot: shown })); } catch (e) { /* не страшно */ }
+    });
 
     function highlight(i) {
       rows.forEach(function (r, k) { r.classList.toggle('is-hl', k === i); });
       slotsEl.forEach(function (r, k) { r.classList.toggle('is-hl', k === i); });
       if (scene() && scene().highlight) scene().highlight(i);
+      if (i >= 0) want(i); else clearTimeout(showTimer);   // ушли с отделения — текст остаётся
     }
     function bind(list) {
       list.forEach(function (el, i) {
         el.addEventListener('pointerenter', function () { highlight(i); });
-        el.addEventListener('pointerleave', function () { highlight(-1); });
+        el.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') highlight(-1); });
         el.addEventListener('focus', function () { highlight(i); });
         el.addEventListener('blur', function () { highlight(-1); });
       });
     }
     bind(rows);
     bind(slotsEl);
+    // Касание: первое — подсветить и рассказать, второе — открыть
+    slotsEl.forEach(function (el, i) {
+      el.addEventListener('click', function (e) {
+        if (lastPointer === 'mouse' || armed === i) return;
+        e.preventDefault();
+        armed = i;
+        highlight(i);
+      });
+    });
 
-    function open() {
+    function open(viaKeyboard) {
       if (isOpen) return;
       isOpen = true;
       off();
       var dur = scene() && scene().unbox ? scene().unbox(true) : 0;
       root.classList.add('is-unboxed');
       panel.setAttribute('aria-hidden', 'false');
+      if (meta) meta.setAttribute('content', '#140F0C');
       // Коробка живёт в первом экране: если страницу чуть прокрутили — возвращаемся наверх
       var l = lenis();
       if (window.scrollY > 0) {
@@ -594,20 +826,32 @@
         else window.scrollTo(0, 0);
       }
       if (l) l.stop();
+      // Текст: сначала общий («Загляните внутрь»), пока раскрываются стенки
+      clearTimeout(writeTimer);
+      if (info) info.innerHTML = '';
+      shown = null; layerEl = null; armed = -1;
+      writeTimer = setTimeout(function () {
+        fontReady.then(function () { if (isOpen && shown === null) show(-1); });
+      }, reduced ? 0 : 650);
       // Ссылки над отделениями включаем, когда стенки уже разложились
       clearTimeout(readyTimer);
       readyTimer = setTimeout(function () {
         root.classList.add('is-unboxed-ready');
+        if (viaKeyboard && slotsEl[0]) slotsEl[0].focus({ preventScroll: true });
       }, Math.max(0, dur * 1000 - 500));
-      setTimeout(function () { if (rows[0] && isOpen) rows[0].focus({ preventScroll: true }); }, 400);
+      panel.focus({ preventScroll: true });
     }
     function close(instant) {
       if (!isOpen) return;
       isOpen = false;
       clearTimeout(readyTimer);
+      clearTimeout(writeTimer);
+      clearTimeout(showTimer);
       highlight(-1);
+      armed = -1;
       root.classList.remove('is-unboxed', 'is-unboxed-ready');
       panel.setAttribute('aria-hidden', 'true');
+      if (meta) meta.setAttribute('content', metaLight);
       if (!instant && scene() && scene().unbox) scene().unbox(false);
       var l = lenis();
       if (l) l.start();
@@ -617,10 +861,25 @@
 
     $$('[data-unbox-close]').forEach(function (b) { b.addEventListener('click', function () { close(); }); });
     doc.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen) close(); });
-    // Клик по пустому месту (не по панели, коробке-отделению или шапке) — собрать коробку
+
+    // Рамка коробки на экране (по ссылкам над отделениями, с запасом под стенки)
+    function overBox(x, y) {
+      var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      slotsEl.forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top);
+        x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
+      });
+      if (x1 < x0) return false;
+      var px = (x1 - x0) * 0.35, py = (y1 - y0) * 0.35;
+      return x > x0 - px && x < x1 + px && y > y0 - py && y < y1 + py;
+    }
+    // Клик по тёмному фону — собрать коробку; касание мимо отделений — снять подсветку
     doc.addEventListener('click', function (e) {
       if (!isOpen || !root.classList.contains('is-unboxed-ready')) return;
-      if (e.target.closest('[data-unbox], [data-slot], .header, a, button')) return;
+      if (e.target.closest('a, button, .unbox__inner > *, [data-slot], .header')) return;
+      if (lastPointer !== 'mouse') { armed = -1; highlight(-1); return; }
+      if (overBox(e.clientX, e.clientY)) return;
       close();
     });
   }

@@ -9,6 +9,9 @@
    • цвета приходят из pages.js событием document → «dargo:pack»
      { kind: 'box' | 'ribbon', color: '#HEX', metal: true|false };
    • рисуем только когда примерочная на экране и вкладка активна;
+   • плавность: коробка не «прилипает» к рывкам мыши, а мягко догоняет
+     руку; на Retina кадр в 1,5x (а не 2x) — пиксели и так мелкие, а
+     видеокарте вдвое легче; если кадров всё же мало — плотность снижается;
    • тяжёлая сборка (WebGL, текстуры, шейдеры) — уже после того, как шторка
      перехода ушла: она не тормозит появление страницы и письмо «dargo».
      До этого на месте 3D — рисунок коробки (SVG);
@@ -73,7 +76,10 @@
         return String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || '');
       } catch (e) { return ''; }
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Плотность пикселей: на Retina (2x и выше) — 1.5, иначе до 1.25
+    var deviceDpr = window.devicePixelRatio || 1;
+    var dpr = Math.min(deviceDpr, deviceDpr >= 2 ? 1.5 : 1.25);
+    renderer.setPixelRatio(dpr);
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
@@ -200,7 +206,8 @@
        Вращение: перетаскивание с инерцией, стрелки, автоповорот в покое
        ------------------------------------------------------------------------ */
     var DEFAULT_PITCH = 0.06;
-    var yaw = -0.62, pitch = DEFAULT_PITCH;
+    var yaw = -0.62, pitch = DEFAULT_PITCH;          // куда повернуть (рука, инерция, автоповорот)
+    var shownYaw = yaw, shownPitch = pitch;          // что на экране: мягко догоняет
     var vYaw = 0, vPitch = 0;
     var dragging = false, lastX = 0, lastY = 0, lastT = 0;
     var idle = 0;             // секунд без касаний
@@ -278,21 +285,41 @@
     else window.addEventListener('resize', resize);
 
     /* ------------------------------------------------------------------------
-       Цикл: рисуем, пока примерочная видна; в покое — 30 кадров в секунду
+       Цикл: рисуем каждый кадр, пока примерочная видна и что-то движется.
+       Контроль FPS: если 2 секунды подряд кадров меньше 48 — плотность
+       пикселей ниже на ступень (до 1x). Скачок «загрузки» не считается.
        ------------------------------------------------------------------------ */
-    var visible = true, raf = 0, prev = 0, frame = 0;
+    var visible = true, raf = 0, prev = 0;
+    var perf = { frames: 0, acc: 0, bad: 0 };
 
     function wake() { if (!raf && visible && !document.hidden) { prev = performance.now(); raf = requestAnimationFrame(tick); } }
 
     function tick(now) {
       raf = 0;
-      var dt = Math.min(0.05, (now - prev) / 1000);
+      var raw = (now - prev) / 1000;
+      var dt = Math.min(0.05, raw);
       prev = now;
       var busy = update(dt);
-      frame++;
-      // В покое (только автоповорот) пропускаем каждый второй кадр — экономим батарею
-      if (busy || frame % 2 === 0) renderer.render(scene, camera);
+      renderer.render(scene, camera);
+      watchFps(raw);
       if (visible && !document.hidden && (busy || !reduced)) raf = requestAnimationFrame(tick);
+    }
+
+    function watchFps(raw) {
+      if (raw <= 0 || raw > 0.25 || dpr <= 1) return;     // пауза/прокрутка вкладки — не в счёт
+      perf.frames++; perf.acc += raw;
+      if (perf.acc < 1) return;
+      if (perf.frames / perf.acc < 48) {
+        if (++perf.bad >= 2) {
+          dpr = Math.max(1, dpr - 0.25);
+          renderer.setPixelRatio(dpr);
+          resize();
+          perf.bad = 0;
+        }
+      } else {
+        perf.bad = 0;
+      }
+      perf.frames = 0; perf.acc = 0;
     }
 
     var _c = new THREE.Color();
@@ -317,7 +344,13 @@
         spinAuto += (autoTarget - spinAuto) * (1 - Math.exp(-dt * 1.2));
         yaw += spinAuto * dt;
       }
-      pivot.rotation.set(pitch, yaw, 0);
+      // Экран мягко догоняет цель: движение без рывков, даже если мышь
+    // присылает координаты неровно
+    var kf = 1 - Math.exp(-dt * 20);
+    shownYaw += (yaw - shownYaw) * kf;
+    shownPitch += (pitch - shownPitch) * kf;
+    if (Math.abs(yaw - shownYaw) > 0.0004 || Math.abs(pitch - shownPitch) > 0.0004) busy = true;
+    pivot.rotation.set(shownPitch, shownYaw, 0);
 
       // Цвета — плавно к выбранным
       var k = 1 - Math.exp(-dt * 7);

@@ -36,10 +36,24 @@
   ScrollTrigger.config({ ignoreMobileResize: true });
   gsap.defaults({ ease: 'power3.out', duration: 1 });
 
-  // Начинаем сверху; к якорю из адреса перейдём сами, когда всё посчитается
+  // Начинаем сверху; к якорю из адреса перейдём сами, когда всё посчитается.
+  // Шаг назад (класс is-back, см. ui.js) — вернёмся туда, где страницу оставили
   var startHash = window.location.hash;
+  var back = root.classList.contains('is-back');
+  var backY = back ? savedScroll() : 0;
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   window.scrollTo(0, 0);
+
+  function savedScroll() {
+    try {
+      var key = (window.location.pathname.split('/').pop() || 'index.html') + window.location.search;
+      return Math.max(0, Number(sessionStorage.getItem('dargo-pos:' + key)) || 0);
+    } catch (e) { return 0; }
+  }
+  // Блок уже был виден до ухода — при возврате он сразу на месте, без анимации
+  function seenBefore(el) {
+    return back && el.getBoundingClientRect().top < backY + window.innerHeight;
+  }
 
   /* ------------------------------------------------------------------------
      1. Lenis + ScrollTrigger
@@ -55,10 +69,12 @@
     lenis.on('scroll', ScrollTrigger.update);
     gsap.ticker.add(function (time) { lenis.raf(time * 1000); });
     gsap.ticker.lagSmoothing(0);
-    if (!window.DARGO_READY) lenis.stop(); // запустим, когда страница откроется
+    // запустим, когда страница откроется; распакованная коробка держит экран — тоже стоп
+    if (!window.DARGO_READY || root.classList.contains('is-unboxed')) lenis.stop();
   }
 
-  window.addEventListener('dargo:ready', function () { if (lenis) lenis.start(); });
+  // (распакованная коробка держит экран — тогда прокрутку не включаем)
+  window.addEventListener('dargo:ready', function () { if (lenis && !root.classList.contains('is-unboxed')) lenis.start(); });
 
   function scrollTo(target, opts) {
     opts = opts || {};
@@ -155,7 +171,7 @@
 
     function enableBox() { if (hit) hit.classList.add('is-on'); }
 
-    if (reduced) {
+    if (reduced || back) {
       if (window.DARGO_READY) enableBox(); else window.addEventListener('dargo:ready', enableBox, { once: true });
       return;
     }
@@ -397,6 +413,7 @@
     if (reduced) return;
 
     $$('[data-split-words]').forEach(function (el) {
+      if (seenBefore(el)) return;
       var split = splitText(el, 'words');
       gsap.from(split.chars, {
         yPercent: 110, rotate: 3, duration: 1.1, ease: 'power4.out', stagger: 0.06,
@@ -405,6 +422,7 @@
     });
 
     $$('[data-reveal]').forEach(function (el) {
+      if (seenBefore(el)) return;
       var type = el.getAttribute('data-reveal');
       var st = { trigger: el, start: 'top 88%', once: true };
       if (type === 'mask') {
@@ -418,6 +436,7 @@
     });
 
     $$('[data-stagger]').forEach(function (el) {
+      if (seenBefore(el)) return;
       gsap.from(el.children, {
         y: 70, opacity: 0, duration: 1.1, ease: 'power3.out', stagger: 0.1,
         scrollTrigger: { trigger: el, start: 'top 85%', once: true }
@@ -465,7 +484,8 @@
   var fontsReady = (doc.fonts && doc.fonts.ready) ? doc.fonts.ready : Promise.resolve();
   fontsReady.then(function () {
     ScrollTrigger.refresh();
-    jumpToStartHash();
+    if (back && backY > 0) scrollTo(backY, { immediate: true });
+    else jumpToStartHash();
   });
   window.addEventListener('load', function () { ScrollTrigger.refresh(); });
 })();

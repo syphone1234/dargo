@@ -10,13 +10,17 @@
    • атласная лента с бантом (материал с «сатиновым» отливом, sheen);
      ВСЕ части ленты склеены в ОДНУ геометрию (один вызов отрисовки);
    • внутри: сиреневая обивка, перегородки и 4 отделения с атласными
-     подушечками и предметами (фото и письма, карандаши и скетчбук,
-     домик с ключом, керамика и свеча) — у каждого отделения своя подборка;
+     подушечками и подробными предметами: письма с сургучом, снимки, ключ,
+     лаванда · скетчбук с наброском, палитра, кисти, клубок · домик, ключи,
+     растение, ошейник · ваза, кружка, свеча с огоньком, мыло, ложка;
    • золотая пыль в свете (Points, один вызов отрисовки).
 
-   Распаковка (клик по коробке, ui.js → initUnbox):
-   крышка улетает, стенки раскладываются, внутри 4 отделения. Над каждым
-   scene.js ставит невидимую ссылку [data-slot] — клик ведёт на страницу подборки.
+   Распаковка (клик по коробке, ui.js → initBox):
+   экран темнеет, крышка улетает, стенки раскладываются, коробка выезжает
+   в центр и растёт. Наведение на отделение — «прожекторы снизу»: два луча
+   и настоящий направленный свет, соседние отделения приглушаются.
+   Над каждым отделением scene.js ставит ссылку [data-slot] — клик ведёт
+   на страницу подборки.
 
    Оптимизация:
    • ~25 вызовов отрисовки; нет теней в реальном времени — тени «нарисованы»;
@@ -39,7 +43,8 @@
      .dive(i)           — камера «ныряет» в отделение i (переход на страницу подборки)
      .slotPoint(i)      — центр отделения на экране (откуда раскрывается шторка)
      .screenPoint()     — координаты коробки на экране
-     .reset()           — сбросить состояние (возврат кнопкой «Назад»)
+     .undive()          — камера «выныривает» из отделения (возврат кнопкой «Назад»)
+     .reset()           — сбросить состояние
      .setActive(bool)   — включить/выключить рендер
    ========================================================================== */
 (function () {
@@ -67,6 +72,13 @@
     zoom: 0,       // 0…1 камера «влетает» в коробку / в отделение (переход)
     unbox: 0       // 0…1 распаковка: крышка улетает, стенки раскладываются
   };
+
+  // Вернулись назад на главную, где коробка была распакована (класс ставит
+  // скрипт в <head>) — сразу показываем её распакованной, без анимаций
+  var startUnboxed = document.documentElement.classList.contains('is-unboxed');
+  var backArrival = document.documentElement.classList.contains('is-back');
+  if (startUnboxed) params.unbox = 1;
+  if (backArrival) params.intro = 1;
 
   // Публичный API (заглушка на случай, если WebGL недоступен)
   var api = window.DargoScene = {
@@ -186,11 +198,12 @@
   /* ------------------------------------------------------------------------
      Свет: мягкий, тёплый, без теней (тени «нарисованы» текстурами)
      ------------------------------------------------------------------------ */
-  scene.add(new THREE.HemisphereLight(0xfff2e2, 0x6e5446, 0.72));
+  var hemi = new THREE.HemisphereLight(0xfff2e2, 0x6e5446, 0.72);
+  scene.add(hemi);
 
-  var key = new THREE.DirectionalLight(0xfff1e0, 1.1);
-  key.position.set(4, 6, 6);
-  scene.add(key);
+  var keyLight = new THREE.DirectionalLight(0xfff1e0, 1.1);
+  keyLight.position.set(4, 6, 6);
+  scene.add(keyLight);
 
   var rim = new THREE.DirectionalLight(0xffd6a8, 0.9);
   rim.position.set(-6, 3, -5);
@@ -251,13 +264,12 @@
   var boxMat = K.mats.box;
   var lidTopMat = K.mats.lidTop;
   var ribbonMat = K.mats.ribbon;
-  // Обивка, перегородки, атласные подушечки, предметы
-  // (цвета внутри приглушены: верхний свет яркий, иначе обивка «выгорает» до белого)
-  var liningMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(SC.lining || '#9F92B3'), roughness: 0.9, envMapIntensity: 0.4 });
+  // Обивка и перегородки (материалы подушечек и предметов — у каждого отделения
+  // свои, см. «Начинка»). Цвета внутри приглушены: верхний свет яркий, иначе
+  // обивка «выгорает» до белого
+  var LINING = new THREE.Color(SC.lining || '#9F92B3');
+  var liningMat = new THREE.MeshStandardMaterial({ color: LINING.clone(), roughness: 0.9, envMapIntensity: 0.4 });
   var trayMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(SC.tray || '#BFA57D'), roughness: 0.55, metalness: 0.12, envMapIntensity: 0.6 });
-  var satinMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(SC.satin || '#D9CCB9'), roughness: 0.46, metalness: 0.06, envMapIntensity: 0.55, emissive: 0x000000 });
-  var propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, envMapIntensity: 0.7 });
-  var glossMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 0.04, envMapIntensity: 1.2 });
   var foilMat = K.mats.foil;   // золотое тиснение на передней стенке
 
   /* ------------------------------------------------------------------------
@@ -359,7 +371,13 @@
   gift.add(lidShade);
 
   /* ------------------------------------------------------------------------
-     Начинка: перегородки, атласные подушечки и предметы в 4 отделениях
+     Начинка: перегородки, атласные подушечки и предметы в 4 отделениях.
+     У каждого отделения СВОИ материалы — так при наведении одно отделение
+     высвечивается «прожекторами», а остальные приглушаются.
+     Предметы отделения склеены максимум в 3 меша (меньше вызовов отрисовки):
+     • matte — бумага, дерево, ткань, воск (цвет в вершинах);
+     • gloss — керамика, металл, стекло (цвет в вершинах);
+     • pic   — картинки: снимки, набросок, этикетка (общий атлас-текстура).
      ------------------------------------------------------------------------ */
   var interior = new THREE.Group();
   gift.add(interior);
@@ -379,142 +397,425 @@
   })();
   interior.add(dividers);
 
-  // Атласные подушечки: мягкая «подушка» с ямкой под предмет и складками к центру
-  var cushions = (function () {
-    var parts = SLOTS.map(function (sl, k) {
-      var geo = new THREE.PlaneGeometry(sl.w, sl.d, 26, 22);
-      geo.rotateX(-Math.PI / 2);
-      var pa = geo.attributes.position;
-      for (var i = 0; i < pa.count; i++) {
-        var nx = pa.getX(i) / (sl.w / 2), nz = pa.getZ(i) / (sl.d / 2);
-        var edge = (1 - Math.pow(Math.abs(nx), 5)) * (1 - Math.pow(Math.abs(nz), 5));
-        var r = Math.sqrt(nx * nx + nz * nz);
-        var dip = Math.exp(-r * r * 3.2);
-        var folds = 0.016 * Math.sin(Math.atan2(nz, nx) * 7 + r * 5 + k) * Math.min(1, r * 1.6) * edge;
-        pa.setY(i, Math.max(0, 0.17 * Math.pow(Math.max(0, edge), 0.3) - 0.075 * dip + folds));
-      }
-      geo.computeVertexNormals();
-      geo.translate(sl.x, CUSHION_Y, sl.z);
-      return geo;
-    });
-    var m = new THREE.Mesh(mergeGeometries(parts), satinMat);
-    parts.forEach(function (g) { g.dispose(); });
-    return m;
-  })();
-  interior.add(cushions);
-
-  // Предметы: у каждого отделения свой меш (их можно приподнять отдельно)
-  var slotItems = [];
-  var B = THREE.BoxGeometry, C = THREE.CylinderGeometry;
-
-  // 0 · Подарки с историей: конверт с сургучом и два снимка
-  function itemStory() {
-    var flap = new THREE.Shape();
-    flap.moveTo(-0.28, 0.19); flap.lineTo(0.28, 0.19); flap.lineTo(0, -0.04); flap.closePath();
-    var flapGeo = new THREE.ExtrudeGeometry(flap, { depth: 0.004, bevelEnabled: false });
-    flapGeo.rotateX(-Math.PI / 2);
-    var env = [
-      part(new B(0.56, 0.014, 0.38), '#EFE4D2'),
-      part(flapGeo, '#E0CFB4', { y: 0.007 }),
-      part(new C(0.048, 0.052, 0.016, 22), '#8E3B2E', { y: 0.018, z: 0.0 })
-    ];
-    var envelope = moved(mergeGeometries(env), { x: 0.08, y: 0.0, z: 0.1, ry: 0.18 });
-    env.forEach(function (g) { g.dispose(); });
-    function photo(tone, p) {
-      var ps = [part(new B(0.3, 0.01, 0.36), '#F8F4EE'), part(new B(0.25, 0.012, 0.25), tone, { z: -0.03 }),
-                part(new B(0.25, 0.013, 0.09), '#D8B57A', { z: -0.11 })];
-      var g = moved(mergeGeometries(ps), p);
-      ps.forEach(function (x) { x.dispose(); });
-      return g;
+  // Атлас картинок 1024×512 (4×2 клетки): 0–2 снимки, 3 набросок цветка, 4 этикетка свечи
+  var atlasTex = textTexture(1024, 512, drawAtlas);
+  function atlasUV(geo, cell) {
+    var uv = geo.attributes.uv, cx = cell % 4, cy = Math.floor(cell / 4);
+    // отступ 3 % от края клетки — соседние картинки не «просачиваются» на мип-уровнях
+    for (var i = 0; i < uv.count; i++) {
+      uv.setXY(i, (cx + 0.03 + uv.getX(i) * 0.94) / 4, 1 - (cy + 0.03 + (1 - uv.getY(i)) * 0.94) / 2);
     }
-    var parts = [envelope,
-      photo('#9C6F5A', { x: -0.2, y: 0.12, z: -0.2, ry: 0.38, rx: -0.85 }),
-      photo('#6E7F78', { x: 0.18, y: 0.13, z: -0.24, ry: -0.3, rx: -0.95 })];
-    var g = mergeGeometries(parts);
-    parts.forEach(function (x) { x.dispose(); });
-    return g;
+    return geo;
   }
 
-  // 1 · Новое увлечение: скетчбук и три карандаша
-  function itemHobby() {
-    function pencil(hex, p) {
-      var ps = [
-        part(new C(0.028, 0.028, 0.46, 6), hex),
-        part(new C(0.006, 0.028, 0.08, 6), '#E6CBA0', { y: 0.27 }),
-        part(new C(0.0, 0.008, 0.024, 6), '#2B2B2B', { y: 0.32 })
-      ];
-      var g = moved(mergeGeometries(ps), p);
-      ps.forEach(function (x) { x.dispose(); });
-      return g;
-    }
-    var parts = [
-      part(new B(0.52, 0.046, 0.38), '#55604F', { x: -0.06, y: 0.023, z: 0.04, ry: 0.22 }),
-      part(new B(0.5, 0.036, 0.36), '#F4EEE4', { x: -0.045, y: 0.024, z: 0.045, ry: 0.22 }),
-      part(new B(0.014, 0.05, 0.385), '#2B1E17', { x: 0.12, y: 0.024, z: -0.002, ry: 0.22 }),
-      pencil('#33427A', { x: 0.02, y: 0.075, z: -0.02, rz: -Math.PI / 2, ry: 0.55 }),
-      pencil('#A85A43', { x: 0.06, y: 0.075, z: 0.08, rz: -Math.PI / 2, ry: 0.4 }),
-      pencil('#D8B57A', { x: 0.1, y: 0.075, z: 0.18, rz: -Math.PI / 2, ry: 0.25 })
-    ];
-    var g = mergeGeometries(parts);
-    parts.forEach(function (x) { x.dispose(); });
-    return g;
-  }
-
-  // 2 · Жизненные события: домик и ключ
-  function itemEvents() {
-    var roof = new THREE.Shape();
-    roof.moveTo(-0.21, 0); roof.lineTo(0.21, 0); roof.lineTo(0, 0.17); roof.closePath();
-    var roofGeo = new THREE.ExtrudeGeometry(roof, { depth: 0.34, bevelEnabled: false });
-    roofGeo.translate(0, 0, -0.17);
-    var house = [
-      part(new B(0.34, 0.26, 0.3), '#EDE3D6', { y: 0.13 }),
-      part(roofGeo, '#A85A43', { y: 0.26 }),
-      part(new B(0.08, 0.13, 0.012), '#5A3A40', { y: 0.065, z: 0.152 }),
-      part(new B(0.07, 0.07, 0.012), '#E9C887', { x: 0.095, y: 0.16, z: 0.152 }),
-      part(new B(0.05, 0.1, 0.05), '#7A4A3C', { x: 0.1, y: 0.36, z: -0.05 })
-    ];
-    var h = moved(mergeGeometries(house), { x: -0.12, z: -0.06, ry: 0.42 });
-    house.forEach(function (x) { x.dispose(); });
-    var ring = new THREE.TorusGeometry(0.05, 0.014, 8, 22);
-    ring.rotateX(Math.PI / 2);
-    var key = [
-      part(ring, '#C9A46A'),
-      part(new B(0.17, 0.02, 0.024), '#C9A46A', { x: 0.13 }),
-      part(new B(0.022, 0.02, 0.045), '#C9A46A', { x: 0.19, z: 0.03 }),
-      part(new B(0.022, 0.02, 0.03), '#C9A46A', { x: 0.15, z: 0.024 })
-    ];
-    var k = moved(mergeGeometries(key), { x: 0.2, y: 0.012, z: 0.17, ry: -0.5 });
-    key.forEach(function (x) { x.dispose(); });
-    var g = mergeGeometries([h, k]);
-    h.dispose(); k.dispose();
-    return g;
-  }
-
-  // 3 · Местные мастера: керамическая кружка, свеча в баночке, мыло
-  function itemLocal() {
-    var prof = [[0, 0], [0.1, 0], [0.114, 0.016], [0.12, 0.2], [0.108, 0.2], [0.104, 0.026], [0, 0.026]]
-      .map(function (p) { return new THREE.Vector2(p[0], p[1]); });
-    var cup = new THREE.LatheGeometry(prof, 30);
-    var handle = new THREE.TorusGeometry(0.055, 0.016, 8, 16, Math.PI);
-    handle.rotateZ(-Math.PI / 2);
-    var parts = [
-      part(cup, '#E9E1D3', { x: -0.17, z: -0.08 }),
-      part(handle, '#E9E1D3', { x: -0.05, y: 0.105, z: -0.08 }),
-      part(new C(0.085, 0.085, 0.17, 26), '#B9853F', { x: 0.2, y: 0.085, z: 0.1 }),
-      part(new C(0.089, 0.089, 0.026, 26), '#6B4E36', { x: 0.2, y: 0.183, z: 0.1 }),
-      part(new B(0.18, 0.06, 0.12), '#8D9A84', { x: 0.1, y: 0.03, z: -0.2, ry: 0.35 })
-    ];
-    var g = mergeGeometries(parts);
-    parts.forEach(function (x) { x.dispose(); });
-    return g;
-  }
-
-  [itemStory, itemHobby, itemEvents, itemLocal].forEach(function (make, i) {
-    var mesh = new THREE.Mesh(moved(make(), { s: 1.3 }), i === 3 ? glossMat : propMat);
-    mesh.position.set(SLOTS[i].x, SLOT_Y, SLOTS[i].z);
-    interior.add(mesh);
-    slotItems.push(mesh);
+  // Материалы отделений (одни и те же шейдеры — лишних переключений нет)
+  var SATIN = new THREE.Color(SC.satin || '#D9CCB9');
+  var slotMats = [0, 1, 2, 3].map(function () {
+    return {
+      matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, envMapIntensity: 0.7, emissive: 0x000000 }),
+      gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.06, envMapIntensity: 1.25, emissive: 0x000000 }),
+      pic: new THREE.MeshStandardMaterial({ map: atlasTex, roughness: 0.6, envMapIntensity: 0.5, emissive: 0x000000 }),
+      satin: new THREE.MeshStandardMaterial({ color: SATIN.clone(), roughness: 0.46, metalness: 0.06, envMapIntensity: 0.55, emissive: 0x000000 })
+    };
   });
+
+  // Атласная подушечка: мягкий валик по краям и ямка в центре.
+  // Та же формула ставит предметы точно на её поверхность (on)
+  function cushionH(nx, nz) {
+    var edge = (1 - Math.pow(Math.min(1, Math.abs(nx)), 5)) * (1 - Math.pow(Math.min(1, Math.abs(nz)), 5));
+    var r2 = nx * nx + nz * nz;
+    return Math.max(0, 0.17 * Math.pow(Math.max(0, edge), 0.3) - 0.075 * Math.exp(-r2 * 3.2));
+  }
+  SLOTS.forEach(function (sl, k) {
+    var geo = new THREE.PlaneGeometry(sl.w, sl.d, 26, 22);
+    geo.rotateX(-Math.PI / 2);
+    var pa = geo.attributes.position;
+    for (var i = 0; i < pa.count; i++) {
+      var nx = pa.getX(i) / (sl.w / 2), nz = pa.getZ(i) / (sl.d / 2);
+      var edge = (1 - Math.pow(Math.abs(nx), 5)) * (1 - Math.pow(Math.abs(nz), 5));
+      var r = Math.sqrt(nx * nx + nz * nz);
+      var folds = 0.016 * Math.sin(Math.atan2(nz, nx) * 7 + r * 5 + k) * Math.min(1, r * 1.6) * edge;
+      pa.setY(i, cushionH(nx, nz) + folds);
+    }
+    geo.computeVertexNormals();
+    geo.translate(sl.x, CUSHION_Y, sl.z);
+    interior.add(new THREE.Mesh(geo, slotMats[k].satin));
+  });
+
+  // Предметы строятся в своих единицах и ставятся в отделение с масштабом ITEM_S.
+  // on(x, z, dy) — высота поверхности подушки под точкой (x, z) отделения
+  var ITEM_S = 1.3;
+  var HW = SLOTS[0].w / 2, HD = SLOTS[0].d / 2;
+  function on(x, z, dy) {
+    return (CUSHION_Y + cushionH(x * ITEM_S / HW, z * ITEM_S / HD) - SLOT_Y) / ITEM_S - 0.004 + (dy || 0);
+  }
+
+  /* ---------- Конструктор предметов ---------- */
+  var B = THREE.BoxGeometry, C = THREE.CylinderGeometry, Sph = THREE.SphereGeometry, Tor = THREE.TorusGeometry;
+  function bag() { return { matte: [], gloss: [], pic: [] }; }
+  function add(list, geo, hex, p) { list.push(part(geo, hex, p)); }
+  function addPic(list, geo, cell, p) { list.push(moved(atlasUV(geo, cell), p || {})); }
+  // Составная вещь: детали собираются в своих координатах, потом вещь ставится целиком
+  function sub(dst, p, build) {
+    var b = bag();
+    build(b);
+    ['matte', 'gloss', 'pic'].forEach(function (k) { b[k].forEach(function (g) { dst[k].push(moved(g, p)); }); });
+  }
+  function lathe(prof, segs) {
+    return new THREE.LatheGeometry(prof.map(function (q) { return new THREE.Vector2(q[0], q[1]); }), segs || 32);
+  }
+  // Цвет вершин по формуле (глазурь с неровным краем, кант кружки)
+  var _cc = new THREE.Color();
+  function colorBy(geo, fn) {
+    var pa = geo.attributes.position, arr = new Float32Array(pa.count * 3);
+    for (var i = 0; i < pa.count; i++) {
+      fn(pa.getX(i), pa.getY(i), pa.getZ(i), _cc);
+      arr[i * 3] = _cc.r; arr[i * 3 + 1] = _cc.g; arr[i * 3 + 2] = _cc.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    return geo;
+  }
+  // Кольцо, лежащее горизонтально
+  function flatRing(r, tube, seg) { var g = new Tor(r, tube, 6, seg || 24); g.rotateX(Math.PI / 2); return g; }
+
+  /* 0 · Подарки с историей: связка писем с сургучом, три снимка,
+         старинный ключ и веточки лаванды */
+  function itemStory() {
+    var b = bag();
+    // Связка писем, перевязанная бечёвкой, с сургучной печатью
+    sub(b, { x: -0.15, y: on(-0.15, 0.17), z: 0.17, ry: 0.22 }, function (s) {
+      ['#EFE4D2', '#E4D3B8', '#F5EEE2'].forEach(function (hex, k) {
+        add(s.matte, new B(0.5, 0.012, 0.33), hex, { x: (k - 1) * 0.008, y: 0.006 + k * 0.013, ry: (k - 1) * 0.07 });
+      });
+      var flap = new THREE.Shape();
+      flap.moveTo(-0.25, -0.165); flap.lineTo(0.25, -0.165); flap.lineTo(0, 0.05); flap.closePath();
+      var fg = new THREE.ExtrudeGeometry(flap, { depth: 0.003, bevelEnabled: false });
+      fg.rotateX(Math.PI / 2);
+      add(s.matte, fg, '#E3D1B4', { x: 0.008, y: 0.0415, ry: 0.07 });
+      add(s.matte, new B(0.53, 0.006, 0.012), '#B08A5A', { y: 0.043, ry: 0.07 });
+      add(s.matte, new B(0.012, 0.006, 0.36), '#B08A5A', { y: 0.0435, ry: 0.07 });
+      add(s.matte, flatRing(0.024, 0.0035, 16), '#B08A5A', { x: -0.028, y: 0.047, z: -0.006 });
+      add(s.matte, flatRing(0.024, 0.0035, 16), '#B08A5A', { x: 0.028, y: 0.047, z: 0.006 });
+      add(s.gloss, new C(0.052, 0.056, 0.014, 28), '#8A2C27', { y: 0.05, z: 0.04 });
+      add(s.gloss, new C(0.034, 0.034, 0.006, 24), '#A8453A', { y: 0.058, z: 0.04 });
+      add(s.gloss, flatRing(0.054, 0.006, 28), '#7A2622', { y: 0.05, z: 0.04 });
+    });
+    // Три снимка-«полароида» прислонены к дальней стенке, веером
+    [[-0.28, 0, 0.24], [0.0, 1, -0.03], [0.27, 2, -0.26]].forEach(function (q, k) {
+      sub(b, { x: q[0], y: on(q[0], -0.3, 0.15 + k * 0.012), z: -0.31 + k * 0.025, ry: q[2], rx: 1.12 }, function (s) {
+        add(s.matte, new B(0.27, 0.008, 0.32), '#F7F3EC');
+        var pic = new THREE.PlaneGeometry(0.23, 0.23);
+        pic.rotateX(-Math.PI / 2);
+        addPic(s.pic, pic, q[1], { y: 0.0046, z: -0.028 });
+      });
+    });
+    // Старинный латунный ключ с узорной головкой
+    sub(b, { x: 0.17, y: on(0.17, 0.3, 0.012), z: 0.3, ry: -0.3 }, function (s) {
+      var brass = '#C9A46A';
+      add(s.gloss, flatRing(0.04, 0.009, 28), brass, { x: -0.14 });
+      [[1, 0], [0, 1], [-1, 0], [0, -1]].forEach(function (d) {
+        add(s.gloss, new Sph(0.012, 10, 8), brass, { x: -0.14 + d[0] * 0.05, z: d[1] * 0.05 });
+      });
+      add(s.gloss, new C(0.009, 0.009, 0.22, 10), brass, { rz: Math.PI / 2 });
+      var collar = new Tor(0.013, 0.004, 6, 14); collar.rotateY(Math.PI / 2);
+      add(s.gloss, collar, '#B8925A', { x: -0.088 });
+      add(s.gloss, new B(0.014, 0.012, 0.055), brass, { x: 0.1, z: 0.028 });
+      add(s.gloss, new B(0.014, 0.012, 0.035), brass, { x: 0.074, z: 0.018 });
+    });
+    // Веточки лаванды, перехваченные красной ленточкой
+    sub(b, { x: 0.29, y: on(0.29, 0.05, 0.008), z: 0.05, ry: 2.1 }, function (s) {
+      [-0.13, 0, 0.12].forEach(function (a, k) {
+        var dx = Math.cos(a), dz = -Math.sin(a);
+        add(s.matte, new C(0.0035, 0.0035, 0.34, 5), '#7E8B66', { rz: Math.PI / 2, ry: a });
+        for (var j = 0; j < 10; j++) {
+          var t = 0.06 + j * 0.012, side = (j % 2 ? 1 : -1) * 0.007;
+          add(s.matte, new Sph(0.012 - j * 0.0005, 6, 4), j % 2 ? '#8E7BB4' : '#7563A0',
+            { x: dx * t - dz * side, y: 0.006 + k * 0.002, z: dz * t + dx * side });
+        }
+      });
+      add(s.gloss, new B(0.02, 0.014, 0.07), '#B3262E', { x: -0.06 });
+    });
+    return b;
+  }
+
+  /* 1 · Новое увлечение: скетчбук с наброском и карандашами,
+         акварельная палитра, кисти, клубок со спицами */
+  function itemHobby() {
+    var b = bag();
+    // Скетчбук на спирали; сверху — лист с наброском цветка и два карандаша
+    sub(b, { x: -0.16, y: on(-0.16, -0.12), z: -0.12, ry: 0.12 }, function (s) {
+      add(s.matte, new B(0.48, 0.036, 0.38), '#F4EEE4', { y: 0.022 });
+      add(s.matte, new B(0.5, 0.008, 0.39), '#55604F', { y: 0.004 });
+      add(s.matte, new B(0.5, 0.008, 0.39), '#55604F', { y: 0.042 });
+      for (var k = 0; k < 10; k++) {
+        var ring = new Tor(0.016, 0.0035, 6, 12); ring.rotateY(Math.PI / 2);
+        add(s.gloss, ring, '#BFC1C6', { x: -0.225 + k * 0.05, y: 0.023, z: -0.192 });
+      }
+      add(s.matte, new B(0.012, 0.05, 0.395), '#2B1E17', { x: 0.19, y: 0.023 });
+      var sheet = new THREE.PlaneGeometry(0.34, 0.27);
+      sheet.rotateX(-Math.PI / 2);
+      addPic(s.pic, sheet, 3, { x: -0.02, y: 0.047, z: -0.01, ry: -0.08 });
+      pencil(s, '#A85A43', { x: -0.02, y: 0.06, z: 0.11, ry: -0.18 });
+      pencil(s, '#D8B57A', { x: 0.03, y: 0.06, z: 0.15, ry: -0.05 });
+    });
+    function pencil(s, hex, p) {
+      sub(s, p, function (q) {
+        add(q.matte, new C(0.013, 0.013, 0.28, 6), hex, { rz: Math.PI / 2 });
+        add(q.matte, new C(0.003, 0.013, 0.045, 6), '#E6CBA0', { rz: -Math.PI / 2, x: 0.162 });
+        add(q.matte, new C(0.0, 0.004, 0.013, 6), '#2B2B2B', { rz: -Math.PI / 2, x: 0.19 });
+      });
+    }
+    // Акварельная палитра: 8 кюветок
+    sub(b, { x: -0.2, y: on(-0.2, 0.28), z: 0.28, ry: -0.1 }, function (s) {
+      add(s.gloss, new B(0.4, 0.024, 0.17), '#F5F2EC', { y: 0.012 });
+      ['#C23B3B', '#E07B39', '#E8C547', '#5E9E5A', '#2F8F8C', '#3557A3', '#7A4FA0', '#7A4A33'].forEach(function (c, k) {
+        add(s.gloss, new B(0.07, 0.006, 0.058), c, { x: -0.135 + (k % 4) * 0.09, y: 0.025, z: k < 4 ? -0.038 : 0.038 });
+      });
+    });
+    // Две кисти
+    function brush(wood, tip, p) {
+      sub(b, p, function (q) {
+        add(q.matte, new C(0.007, 0.011, 0.3, 10), wood, { rz: Math.PI / 2 });
+        add(q.gloss, new C(0.0115, 0.0115, 0.045, 10), '#CFCFD4', { rz: Math.PI / 2, x: 0.172 });
+        add(q.matte, new C(0.011, 0.002, 0.055, 10), tip, { rz: Math.PI / 2, x: 0.222 });
+      });
+    }
+    brush('#A87A4F', '#3557A3', { x: 0.17, y: on(0.17, 0.32, 0.011), z: 0.32, ry: 0.25 });
+    brush('#2B2B2B', '#5B3A26', { x: 0.15, y: on(0.15, 0.19, 0.011), z: 0.19, ry: 0.4 });
+    // Клубок пряжи и две спицы
+    sub(b, { x: 0.29, y: on(0.29, -0.2, 0.085), z: -0.2 }, function (s) {
+      add(s.matte, new Sph(0.1, 24, 16), '#B5654C');
+      [[0, 0, 0], [1.2, 0.3, 0], [0.4, 1.1, 0.2], [2.0, 0.6, 0.9], [0.9, 2.2, 1.4], [1.6, 1.4, 2.3], [2.6, 0.2, 1.8]].forEach(function (w, k) {
+        add(s.matte, new Tor(0.1, 0.006, 6, 44), k % 2 ? '#A0553F' : '#C2735A', { rx: w[0], ry: w[1], rz: w[2] });
+      });
+      function needle(q) {
+        add(q.gloss, new C(0.005, 0.005, 0.36, 8), '#D9B98C');
+        add(q.gloss, new Sph(0.013, 10, 8), '#8E3B2E', { y: 0.18 });
+      }
+      sub(s, { rz: 1.0, ry: 0.5, y: 0.03 }, needle);
+      sub(s, { rz: -0.85, ry: -0.35, y: 0.03, x: 0.02 }, needle);
+    });
+    return b;
+  }
+
+  /* 2 · Жизненные события: домик с окнами и трубой, ключи с брелоком,
+         растение в горшке, ошейник с жетоном и косточка */
+  function itemEvents() {
+    var b = bag();
+    // Домик (окна «горят» тёплым светом)
+    sub(b, { x: -0.17, y: on(-0.17, -0.12), z: -0.12, ry: 0.42, s: 0.82 }, function (s) {
+      add(s.matte, new B(0.34, 0.24, 0.28), '#EDE3D6', { y: 0.12 });
+      add(s.matte, new B(0.25, 0.022, 0.36), '#A85A43', { x: -0.094, y: 0.3, rz: 0.6 });
+      add(s.matte, new B(0.25, 0.022, 0.36), '#9C5440', { x: 0.094, y: 0.3, rz: -0.6 });
+      var ridge = new C(0.016, 0.016, 0.37, 10); ridge.rotateX(Math.PI / 2);
+      add(s.matte, ridge, '#8E4A36', { y: 0.372 });
+      var gable = new THREE.Shape();
+      gable.moveTo(-0.17, 0); gable.lineTo(0.17, 0); gable.lineTo(0, 0.12); gable.closePath();
+      [0.13, -0.14].forEach(function (z) {
+        add(s.matte, new THREE.ExtrudeGeometry(gable, { depth: 0.01, bevelEnabled: false }), '#E4D7C6', { y: 0.24, z: z });
+      });
+      add(s.matte, new B(0.075, 0.13, 0.012), '#5A3A40', { x: 0.06, y: 0.065, z: 0.142 });
+      add(s.gloss, new Sph(0.008, 8, 6), '#D8B57A', { x: 0.085, y: 0.065, z: 0.15 });
+      add(s.matte, new B(0.072, 0.072, 0.01), '#FFE0A3', { x: -0.075, y: 0.14, z: 0.142 });
+      add(s.matte, new B(0.076, 0.008, 0.014), '#7A5A44', { x: -0.075, y: 0.14, z: 0.146 });
+      add(s.matte, new B(0.008, 0.076, 0.014), '#7A5A44', { x: -0.075, y: 0.14, z: 0.146 });
+      var round = new C(0.026, 0.026, 0.012, 18); round.rotateX(Math.PI / 2);
+      add(s.matte, round, '#FFE0A3', { y: 0.295, z: 0.142 });
+      add(s.matte, new B(0.01, 0.072, 0.072), '#FFE0A3', { x: 0.172, y: 0.14 });
+      add(s.matte, new B(0.05, 0.12, 0.05), '#8E5A46', { x: 0.09, y: 0.36, z: -0.06 });
+      add(s.matte, new B(0.066, 0.016, 0.066), '#6E4535', { x: 0.09, y: 0.425, z: -0.06 });
+      add(s.matte, new B(0.1, 0.012, 0.05), '#C9B8A2', { x: 0.06, y: 0.006, z: 0.17 });
+    });
+    // Ключи от нового дома на кольце, кожаный брелок
+    sub(b, { x: -0.2, y: on(-0.2, 0.27, 0.008), z: 0.27, ry: 0.3 }, function (s) {
+      add(s.gloss, flatRing(0.04, 0.005, 28), '#D4B26A');
+      function key(q, hex) {
+        add(q.gloss, new C(0.03, 0.03, 0.008, 20), hex);
+        add(q.gloss, new B(0.11, 0.008, 0.022), hex, { x: 0.08 });
+        [0.1, 0.116, 0.132].forEach(function (x, k) { add(q.gloss, new B(0.01, 0.008, 0.012), hex, { x: x, z: -0.015 + (k % 2) * 0.004 }); });
+      }
+      sub(s, { x: 0.07, z: 0.02, ry: -0.15 }, function (q) { key(q, '#C9A46A'); });
+      sub(s, { x: 0.05, z: -0.06, ry: -0.85, y: 0.008 }, function (q) { key(q, '#BFC3C8'); });
+      add(s.matte, new B(0.07, 0.01, 0.1), '#9A6A45', { x: -0.07, z: 0.06, ry: 0.4 });
+      add(s.gloss, new C(0.014, 0.014, 0.004, 14), '#D4B26A', { x: -0.075, y: 0.007, z: 0.07 });
+    });
+    // Растение в терракотовом горшке
+    sub(b, { x: 0.21, y: on(0.21, -0.18), z: -0.18 }, function (s) {
+      add(s.matte, lathe([[0, 0], [0.055, 0], [0.06, 0.006], [0.07, 0.1], [0.082, 0.1], [0.082, 0.126], [0.073, 0.126], [0.07, 0.112], [0, 0.112]], 28), '#B5654C');
+      add(s.matte, new C(0.069, 0.069, 0.008, 24), '#4A3628', { y: 0.112 });
+      [[0, 0.55, 0.22], [1.25, 0.7, 0.26], [2.5, 0.45, 0.2], [3.8, 0.75, 0.25], [5.05, 0.5, 0.23], [0.6, 0.15, 0.2]].forEach(function (L, k) {
+        var tilt = L[1], len = L[2];
+        sub(s, { y: 0.112, ry: L[0] }, function (q) {
+          add(q.matte, new C(0.004, 0.005, len * 0.7, 5), '#5E7F4E', { rx: tilt, y: Math.cos(tilt) * len * 0.35, z: Math.sin(tilt) * len * 0.35 });
+          var leaf = new Sph(1, 14, 8); leaf.scale(0.058, 0.007, 0.09);
+          add(q.matte, leaf, k % 2 ? '#4E7A55' : '#5E8F63', { rx: 0.35, y: Math.cos(tilt) * len * 0.7 - 0.01, z: Math.sin(tilt) * len * 0.7 + 0.06 });
+        });
+      });
+    });
+    // Ошейник с жетоном и косточка — для нового пушистого друга
+    sub(b, { x: 0.2, y: on(0.2, 0.24, 0.008), z: 0.24, ry: -0.3 }, function (s) {
+      var collar = flatRing(0.085, 0.014, 40); collar.scale(1, 0.55, 1);
+      add(s.matte, collar, '#6B4148');
+      add(s.gloss, new B(0.03, 0.014, 0.04), '#D4B26A', { x: 0.085 });
+      add(s.gloss, flatRing(0.009, 0.0025, 12), '#D4B26A', { x: -0.01, z: 0.094 });
+      add(s.gloss, new C(0.024, 0.024, 0.004, 20), '#D4B26A', { x: -0.025, y: 0.002, z: 0.12 });
+      sub(s, { x: -0.19, z: -0.05, ry: 0.5 }, function (q) {
+        add(q.matte, new C(0.012, 0.012, 0.09, 10), '#EFE6D8', { rz: Math.PI / 2 });
+        [[-1, -1], [-1, 1], [1, -1], [1, 1]].forEach(function (d) {
+          add(q.matte, new Sph(0.018, 10, 8), '#EFE6D8', { x: d[0] * 0.047, z: d[1] * 0.013 });
+        });
+      });
+    });
+    return b;
+  }
+
+  /* 3 · Местные мастера: ваза с глазурью, кружка с кантом, свеча в янтарной
+         банке с этикеткой, мыло ручной работы, деревянная ложка */
+  var flameAt = new THREE.Vector3();
+  function itemLocal() {
+    var b = bag();
+    var clay = new THREE.Color('#C8A385'), glaze = new THREE.Color('#3E5F61'), lip = new THREE.Color('#D9CBB5');
+    // Ваза: снизу необожжённая глина, выше глазурь с волнистой границей
+    sub(b, { x: -0.22, y: on(-0.22, -0.21), z: -0.21 }, function (s) {
+      var vase = lathe([[0, 0], [0.06, 0], [0.075, 0.01], [0.095, 0.06], [0.1, 0.1], [0.09, 0.15], [0.06, 0.2], [0.045, 0.24], [0.05, 0.27], [0.056, 0.28], [0.048, 0.284], [0.04, 0.255], [0, 0.255]], 36);
+      s.gloss.push(colorBy(vase, function (x, y, z, out) {
+        var t = Math.min(1, Math.max(0, (y - 0.045 - 0.018 * Math.sin(Math.atan2(z, x) * 5)) / 0.03));
+        out.copy(clay).lerp(glaze, t * t * (3 - 2 * t));
+        if (y > 0.275) out.lerp(lip, 0.6);
+      }));
+    });
+    // Кружка с тёмным кантом
+    sub(b, { x: -0.2, y: on(-0.2, 0.2), z: 0.2, ry: 0.6 }, function (s) {
+      var cream = new THREE.Color('#E9E1D3'), rim = new THREE.Color('#6B4E36'), foot = new THREE.Color('#B89A7E');
+      var mug = lathe([[0, 0], [0.085, 0], [0.095, 0.012], [0.1, 0.16], [0.09, 0.16], [0.087, 0.02], [0, 0.02]], 32);
+      s.gloss.push(colorBy(mug, function (x, y, z, out) { out.copy(y > 0.148 ? rim : y < 0.01 ? foot : cream); }));
+      var handle = new Tor(0.045, 0.013, 8, 16, Math.PI); handle.rotateZ(-Math.PI / 2);
+      add(s.gloss, handle, '#E9E1D3', { x: 0.1, y: 0.085 });
+    });
+    // Свеча в янтарной банке с этикеткой, рядом деревянная крышка
+    var cx = 0.2, cz = -0.19, cy = on(cx, cz);
+    sub(b, { x: cx, y: cy, z: cz }, function (s) {
+      add(s.gloss, new C(0.078, 0.078, 0.15, 32), '#A8742F', { y: 0.075 });
+      add(s.gloss, flatRing(0.076, 0.005, 32), '#C08A45', { y: 0.15 });
+      add(s.matte, new C(0.07, 0.07, 0.004, 28), '#F1E6D2', { y: 0.142 });
+      add(s.matte, new C(0.0022, 0.0022, 0.024, 5), '#2B2B2B', { y: 0.156 });
+      addPic(s.pic, new C(0.0795, 0.0795, 0.07, 24, 1, true, -0.75, 1.5), 4, { y: 0.07 });
+      add(s.matte, new C(0.082, 0.082, 0.018, 28), '#8A6340', { x: 0.13, y: 0.02, z: 0.09, rz: 0.12 });
+    });
+    flameAt.set(cx, cy + 0.205, cz);
+    // Мыло ручной работы, перевязанное бечёвкой, с сухоцветом
+    sub(b, { x: 0.22, y: on(0.22, 0.19), z: 0.19, ry: -0.35 }, function (s) {
+      add(s.matte, roundedBlock(0.2, 0.13, 0.045, 0.028, 0.01), '#9BAA8F');
+      add(s.matte, roundedBlock(0.18, 0.12, 0.04, 0.026, 0.01), '#E2C2B2', { y: 0.046, ry: 0.12 });
+      add(s.matte, new B(0.19, 0.006, 0.01), '#B08A5A', { y: 0.087, ry: 0.12 });
+      add(s.matte, new B(0.01, 0.006, 0.125), '#B08A5A', { y: 0.088, ry: 0.12 });
+      add(s.matte, new C(0.003, 0.003, 0.09, 5), '#7E8B66', { rz: Math.PI / 2, ry: 0.9, y: 0.093 });
+      [[0.03, 0.01], [0.042, -0.006], [0.036, 0.018], [0.05, 0.008]].forEach(function (f) {
+        add(s.matte, new Sph(0.01, 6, 4), '#E8D27A', { x: f[0], y: 0.095, z: f[1] - 0.03 });
+      });
+    });
+    // Деревянная ложка
+    sub(b, { x: 0.0, y: on(0.0, 0.35, 0.012), z: 0.35, ry: 0.1 }, function (s) {
+      add(s.matte, new C(0.008, 0.011, 0.26, 10), '#B8875A', { rz: Math.PI / 2, x: -0.05 });
+      var bowl = new Sph(0.045, 16, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2); bowl.scale(1, 0.45, 0.7);
+      add(s.matte, bowl, '#B8875A', { x: 0.11, y: 0.012 });
+    });
+    return b;
+  }
+
+  // Каждое отделение — своя группа (наведение её приподнимает)
+  var slotItems = [];
+  [itemStory, itemHobby, itemEvents, itemLocal].forEach(function (make, i) {
+    var parts = make(), grp = new THREE.Group();
+    ['matte', 'gloss', 'pic'].forEach(function (k) {
+      if (!parts[k].length) return;
+      var g = mergeGeometries(parts[k]);
+      parts[k].forEach(function (x) { x.dispose(); });
+      grp.add(new THREE.Mesh(g, slotMats[i][k]));
+    });
+    grp.position.set(SLOTS[i].x, SLOT_Y, SLOTS[i].z);
+    grp.scale.setScalar(ITEM_S);
+    interior.add(grp);
+    slotItems.push(grp);
+  });
+
+  // Огонёк свечи: мерцает, в тёмной сцене распаковки заметнее всего
+  var flame = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: radialTexture('rgba(255,240,200,1)', 'rgba(255,170,80,0)'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  }));
+  flame.position.copy(flameAt);
+  flame.scale.set(0.05, 0.09, 1);
+  slotItems[3].add(flame);
+
+  /* ------------------------------------------------------------------------
+     «Прожекторы снизу» для распаковки: настоящий направленный свет на
+     отделение под курсором + два видимых луча из-под коробки и огоньки
+     ламп. Всё живёт внутри коробки (gift), поэтому наклон и масштаб
+     коробки лучи повторяют сами. Свет перетекает между отделениями плавно.
+     Прожектор есть в сцене всегда (с яркостью 0): если добавлять его
+     по наведению, видеокарта пересобирала бы шейдеры — это заметный рывок.
+     ------------------------------------------------------------------------ */
+  var spot = new THREE.SpotLight(0xffdcae, 0, 0, 0.3, 0.7, 1);
+  var spotTarget = new THREE.Object3D();
+  gift.add(spot);
+  gift.add(spotTarget);
+  spot.target = spotTarget;
+
+  var beamMat = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color(0xffe2b4) }, uOpacity: { value: 0 } },
+    vertexShader: [
+      'varying float vAlong; varying vec3 vN; varying vec3 vV;',
+      'void main() {',
+      '  vAlong = uv.y;',
+      '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+      '  vN = normalize(normalMatrix * normal);',
+      '  vV = normalize(-mv.xyz);',
+      '  gl_Position = projectionMatrix * mv;',
+      '}'
+    ].join('\n'),
+    fragmentShader: [
+      'uniform vec3 uColor; uniform float uOpacity;',
+      'varying float vAlong; varying vec3 vN; varying vec3 vV;',
+      'void main() {',
+      // мягкий край (луч «объёмный»), гаснет у лампы и у цели
+      '  float edge = pow(abs(dot(normalize(vN), normalize(vV))), 1.7);',
+      '  float along = smoothstep(0.0, 0.25, vAlong) * (1.0 - smoothstep(0.78, 1.0, vAlong));',
+      '  gl_FragColor = vec4(uColor, uOpacity * edge * along);',
+      '}'
+    ].join('\n'),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+  });
+  var beamGeo = new THREE.CylinderGeometry(1, 0.1, 1, 28, 1, true);   // верх (+y) — у цели
+  var beams = [new THREE.Mesh(beamGeo, beamMat), new THREE.Mesh(beamGeo, beamMat)];
+  var lampTex = radialTexture('rgba(255,244,225,1)', 'rgba(255,200,140,0)');
+  var lamps = beams.map(function (bm) {
+    bm.frustumCulled = false;
+    bm.visible = false;
+    gift.add(bm);
+    var lamp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: lampTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0
+    }));
+    lamp.scale.setScalar(0.36);
+    lamp.visible = false;
+    gift.add(lamp);
+    return lamp;
+  });
+  // Лампы стоят перед коробкой, чуть ниже дна; цель — центр отделения
+  var LAMPS = [new THREE.Vector3(-1.0, 0.45, G.D / 2 + 1.25), new THREE.Vector3(1.0, 0.45, G.D / 2 + 1.25)];
+  var spotAim = new THREE.Vector3(SLOTS[0].x, SLOT_Y + 0.12, SLOTS[0].z);
+  var hlAll = 0;                       // 0…1 «прожекторы включены»
+  var UP = new THREE.Vector3(0, 1, 0);
+  var _dir = new THREE.Vector3(), _aimGoal = new THREE.Vector3(), _dst = new THREE.Vector3();
+
+  // Луч от точки src к точке dst (в координатах коробки); ширина у цели — r
+  function placeBeam(mesh, src, dst, r) {
+    _dir.subVectors(dst, src);
+    var len = _dir.length();
+    mesh.position.addVectors(src, dst).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(UP, _dir.divideScalar(len));
+    mesh.scale.set(r, len, r);
+  }
 
   var cardTex = textTexture(512, 330, drawCard);
   var card = new THREE.Mesh(
@@ -617,7 +918,7 @@
   var springHl = SLOTS.map(function () { return { p: 0, v: 0 }; });
   var highlighted = -1;
   var spinVel = 0, spinExtra = 0;
-  var unboxed = false, diving = false;
+  var unboxed = startUnboxed, diving = false;
   var tapTimer = 0;
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -663,7 +964,9 @@
   /* ------------------------------------------------------------------------
      Раскладка под экран
      ------------------------------------------------------------------------ */
-  var view = { w: 1, h: 1, baseX: 0, baseY: 0, baseS: 1 };
+  // base* — коробка в обычном виде; un* — распакованная, в центре тёмной сцены
+  var view = { w: 1, h: 1, baseX: 0, baseY: 0, baseS: 1, unX: 0, unY: 0, unS: 1 };
+  var TILT_UN = 0.62;   // наклон распакованной коробки к зрителю: отделения видно сверху
   // Область экрана, где реально рисуется 3D (в CSS-пикселях).
   // Камера смотрит на весь экран, но холст покрывает только эту часть
   // (camera.setViewOffset) — пикселей на каждый кадр в ~2 раза меньше.
@@ -676,7 +979,10 @@
 
   function resize() {
     var w = window.innerWidth, h = window.innerHeight;
-    if (w / h < 0.9) {
+    if (unboxed || params.unbox > 0.001) {
+      // Распаковка: коробка выезжает в центр и растёт — холст на весь экран
+      region.x = 0; region.y = 0; region.w = w; region.h = h;
+    } else if (w / h < 0.9) {
       region.x = 0; region.y = 0; region.w = w; region.h = Math.ceil(h * 0.64);   // телефон: верх экрана
     } else {
       region.x = Math.floor(w * 0.4); region.y = 0; region.w = w - region.x; region.h = h; // справа
@@ -698,11 +1004,21 @@
       view.baseX = 0;
       view.baseY = view.h * 0.2;
       view.baseS = Math.min(0.95, (view.w * 0.84) / 3.1, view.h / 6.4);
+      // распакованная: по центру, чуть ниже середины (сверху — текст об отделении)
+      view.unX = 0;
+      view.unY = -view.h * 0.035;
+      // стенки-лепестки могут уйти за края — зато отделения крупнее
+      view.unS = Math.min((view.w * 1.2) / 4.1, (view.h * 0.46) / 3.0);
     } else {
       // Ландшафт: коробка справа
       view.baseX = view.w * 0.245;
       view.baseY = 0;
       view.baseS = Math.min(1.3, (view.w * 0.36) / 3.1, (view.h * 0.5) / 1.7);
+      // распакованная: в центре экрана, чуть правее (слева вверху — текст об отделении)
+      view.unS = Math.min(1.6, (view.w * 0.5) / 4.1, (view.h * 0.62) / 3.0);
+      // левая стенка-лепесток не должна наезжать на текст (он занимает ≈ 36 % ширины)
+      view.unX = Math.max(view.w * 0.06, -view.w * 0.14 + view.unS * 2.0);
+      view.unY = view.h * 0.05;
     }
     hitFrame = 0;
     if (!running) { update(0); render(); }
@@ -816,7 +1132,8 @@
     var busy = update(dt);
     // В покое (ничего не крутится и не листается) рисуем через кадр: 30 к/с
     // для медленного парения незаметно, а видеокарта греется вдвое меньше.
-    if ((busy && !perf.half) || (frameNo & 1) === 0) render();
+    // Распакованная коробка — главный герой экрана: её рисуем каждый кадр.
+    if (((busy || unboxed) && !perf.half) || (frameNo & 1) === 0) render();
 
     if (perf.armed && !high && !diving) {
       perf.frames++; perf.acc += raw;
@@ -885,9 +1202,9 @@
     var uItems = smooth01(0.6, 1, u);
     var follow = 1 - uPose * 0.65;   // в раскрытом виде коробка меньше «гуляет» за курсором
 
-    // Раскладка
-    stage.position.set(view.baseX, view.baseY, 0);
-    stage.scale.setScalar(view.baseS * S.scale * (1 + hover * 0.035) * (1 - uPose * 0.24));
+    // Раскладка: при распаковке коробка плавно выезжает в центр тёмной сцены и растёт
+    stage.position.set(view.baseX + (view.unX - view.baseX) * uPose, view.baseY + (view.unY - view.baseY) * uPose, 0);
+    stage.scale.setScalar((view.baseS + (view.unS - view.baseS) * uPose) * S.scale * (1 + hover * 0.035));
 
     // Появление: коробка поднимается и разворачивается
     giftSpin.scale.setScalar(0.55 + intro * 0.45);
@@ -897,7 +1214,7 @@
     giftFloat.position.y = Math.sin(time * 0.9) * 0.07 * motion * calm * (1 - uPose * 0.6) +
       S.lift * 1.1 + hover * 0.06 - (1 - intro) * 0.9 - uPose * 0.12;
     // (+0.13 — крышка чуть повёрнута к зрителю: видно швы и табличку)
-    giftFloat.rotation.x = (0.13 - pointer.y * 0.16 * follow + S.tiltX) * calm + Math.sin(time * 0.7) * 0.02 * motion + uPose * 0.42;
+    giftFloat.rotation.x = (0.13 - pointer.y * 0.16 * follow + S.tiltX) * calm + Math.sin(time * 0.7) * 0.02 * motion + uPose * TILT_UN;
     giftFloat.rotation.z = -pointer.x * 0.06 * calm * follow + Math.sin(time * 0.5) * 0.02 * motion;
 
     // Вращение: ракурс 3/4 + курсор + скролл + инерция; при «влёте» — лицом к камере
@@ -905,7 +1222,7 @@
     spinExtra += spinVel * dt;
     var yaw = -0.5 + pointer.x * 0.35 + S.heroSpin + S.spin + spinExtra +
       (1 - intro) * -1.4 + Math.sin(time * 0.3) * 0.06 * motion + hover * 0.22;
-    yaw += (-0.16 + pointer.x * 0.1 - yaw) * uPose;
+    yaw += (-0.05 + pointer.x * 0.08 - yaw) * uPose;
     giftSpin.rotation.y = yaw * calm - 0.12 * z;
 
     // Крышка: наведение приподнимает её, скролл открывает, распаковка уносит вверх
@@ -929,14 +1246,52 @@
     lidLining.visible = open > 0.005 || hover > 0.02;
     for (i = 0; i < 4; i++) linings[i].visible = inside;
 
-    // Предметы чуть приподнимаются; подсвеченный — выше и поворачивается
+    // Тёмная сцена распаковки: заполняющий свет тише, контровой ярче —
+    // коробка как на сцене театра
+    var dark = smooth01(0, 0.55, u);
+    hemi.intensity = 0.72 - dark * 0.44;
+    keyLight.intensity = 1.1 - dark * 0.4;
+    liningMat.color.copy(LINING).multiplyScalar(1 - dark * 0.3);
+    rim.intensity = 0.9 + dark * 0.5;
+
+    // Предметы чуть «дышат»; подсвеченное отделение приподнимается
+    var hlGoal = highlighted >= 0 && u > 0.5 ? 1 : 0;
+    activity += Math.abs(hlGoal - hlAll);
+    hlAll += (hlGoal - hlAll) * (1 - Math.exp(-dt * 6));
     for (i = 0; i < slotItems.length; i++) {
-      var hl = Math.max(0, springHl[i].p);
+      var hl = clamp(springHl[i].p, 0, 1.2);
       var it = slotItems[i];
-      it.position.y = SLOT_Y + uItems * 0.04 + hl * 0.16 + Math.sin(time * 1.3 + i * 1.7) * 0.012 * uItems * motion;
-      it.rotation.y = springHl[i].p * 0.35;
-      it.scale.setScalar(1 + hl * 0.08);
+      it.position.y = SLOT_Y + uItems * 0.012 + hl * 0.09 + Math.sin(time * 1.3 + i * 1.7) * 0.006 * uItems * motion;
+      it.rotation.y = springHl[i].p * 0.08;
+      it.scale.setScalar(ITEM_S * (1 + hl * 0.04));
     }
+
+    // Прожекторы снизу: свет плавно «перетекает» к отделению под курсором
+    if (highlighted >= 0 && SLOTS[highlighted]) {
+      _aimGoal.set(SLOTS[highlighted].x, SLOT_Y + 0.14, SLOTS[highlighted].z);
+      activity += spotAim.distanceTo(_aimGoal);
+      spotAim.lerp(_aimGoal, 1 - Math.exp(-dt * 8));
+    }
+    var beamOn = hlAll * uItems;
+    spot.intensity = beamOn * 1.55;
+    spot.position.set(spotAim.x * 0.4, 1.9, G.D / 2 + 1.2);
+    spotTarget.position.copy(spotAim);
+    beamMat.uniforms.uOpacity.value = beamOn * 0.3;
+    for (i = 0; i < 2; i++) {
+      var showBeam = beamOn > 0.004;
+      beams[i].visible = lamps[i].visible = showBeam;
+      if (!showBeam) continue;
+      _dst.copy(spotAim);
+      _dst.x += i ? 0.12 : -0.12;
+      placeBeam(beams[i], LAMPS[i], _dst, 0.42);
+      lamps[i].position.copy(LAMPS[i]);
+      lamps[i].material.opacity = beamOn * (0.72 + Math.sin(time * 3 + i * 2) * 0.05);
+    }
+
+    // Огонёк свечи мерцает
+    var fl = 1 + Math.sin(time * 13) * 0.08 + Math.sin(time * 7.3 + 1) * 0.06;
+    flame.scale.set(0.05 * (2 - fl), 0.09 * fl, 1);
+    flame.material.opacity = 0.4 + dark * 0.55;
 
     // Открытка поднимается только при открытой крышке
     var cardV = Math.min(S.card, open * 1.4);
@@ -946,11 +1301,25 @@
     // Свет изнутри
     var glow = Math.max(S.glow, hover * 0.42 * (1 - u), uItems * 0.5);
     glowSprite.visible = glow > 0.01;
-    glowSprite.material.opacity = Math.min(1, glow) * 0.7 * (1 - uPose * 0.5);
+    glowSprite.material.opacity = Math.min(1, glow) * 0.7 * (1 - uPose * 0.85);
     glowSprite.scale.setScalar(2.4 + glow * 1.3);
     var em = Math.min(1, glow);
-    satinMat.emissive.copy(GLOW_COLOR).multiplyScalar(em * 0.08);
     card.material.emissive.copy(GLOW_COLOR).multiplyScalar(em * 0.18);
+
+    // Отделения: под курсором «теплеет», остальные в тёмной сцене приглушаются
+    for (i = 0; i < 4; i++) {
+      var hk = clamp(springHl[i].p, 0, 1);
+      var f = 1 - 0.5 * hlAll * dark * (1 - hk);
+      var m = slotMats[i];
+      m.matte.color.setScalar(f);
+      m.gloss.color.setScalar(f);
+      m.pic.color.setScalar(f);
+      m.satin.color.copy(SATIN).multiplyScalar(f);
+      m.matte.emissive.copy(GLOW_COLOR).multiplyScalar(hk * 0.05);
+      m.gloss.emissive.copy(GLOW_COLOR).multiplyScalar(hk * 0.04);
+      m.pic.emissive.copy(GLOW_COLOR).multiplyScalar(hk * 0.05);
+      m.satin.emissive.copy(GLOW_COLOR).multiplyScalar(em * 0.08 * (1 - dark * 0.6) + hk * 0.1);
+    }
 
     // Блик за курсором: при наведении ярче — матовая бумага чуть «оживает»,
     // атлас ленты и золото переливаются
@@ -970,7 +1339,8 @@
     var height = giftFloat.position.y;
     var bs = (1 + Math.max(0, height) * 0.35) * (1 + uPose * 0.45);
     blob.scale.set(bs, bs, 1);
-    blob.material.opacity = clamp(0.9 - height * 0.5, 0.15, 1) * intro * calm;
+    blob.material.opacity = clamp(0.9 - height * 0.5, 0.15, 1) * intro * calm * (1 - dark);
+    blob.visible = blob.material.opacity > 0.005;
 
     // Пыль медленно поднимается в тёплом свете
     if (dust && dust.visible) {
@@ -985,7 +1355,7 @@
         pa[i * 3 + 2] = d.z;
       }
       dust.geometry.attributes.position.needsUpdate = true;
-      dust.material.opacity = 0.55 + Math.min(1, glow) * 0.35;
+      dust.material.opacity = Math.min(1, 0.55 + Math.min(1, glow) * 0.35 + dark * 0.15);
     }
 
     // Камера: при переходе «влетает» сверху в коробку или в выбранное отделение
@@ -1056,9 +1426,14 @@
     hoverTarget = 0;
     highlighted = -1;
     hitFrame = 0;
-    if (!window.gsap || reduced) { params.unbox = on ? 1 : 0; start(); return 0; }
+    if (on) resize();   // холст — на весь экран: коробка выезжает в центр
+    if (!window.gsap || reduced) { params.unbox = on ? 1 : 0; if (!on) resize(); start(); return 0; }
     var dur = on ? 2.3 : 1.7;
-    gsap.to(params, { unbox: on ? 1 : 0, duration: dur, ease: 'power1.inOut', overwrite: 'auto' });
+    gsap.to(params, {
+      unbox: on ? 1 : 0, duration: dur, ease: 'power1.inOut', overwrite: 'auto',
+      // собрали — холст снова только в области коробки (меньше пикселей)
+      onComplete: function () { if (!unboxed) resize(); }
+    });
     return dur;
   };
   api.isUnboxed = function () { return unboxed; };
@@ -1091,7 +1466,18 @@
   // Центр коробки на экране
   api.screenPoint = function () { return project(new THREE.Vector3(0, G.H, 0)); };
 
-  // Сброс (например, вернулись на страницу кнопкой «Назад»)
+  // Вернулись назад из подборки: камера «выныривает», коробка остаётся распакованной
+  api.undive = function () {
+    diving = false;
+    highlighted = -1;
+    if (window.gsap) gsap.killTweensOf(params, 'zoom,glow');
+    params.zoom = 0; params.glow = 0;
+    smooth.zoom = 0; smooth.glow = 0;
+    zoomLocal.set(0, G.H + 0.2, 0);
+    start();
+  };
+
+  // Сброс в исходное состояние
   api.reset = function () {
     diving = false;
     unboxed = false;
@@ -1101,6 +1487,7 @@
     if (window.gsap) gsap.killTweensOf(params);
     params.zoom = 0; params.lidOpen = 0; params.glow = 0; params.intro = 1; params.unbox = 0;
     for (var k in params) smooth[k] = params[k];
+    resize();
     start();
   };
 
@@ -1120,7 +1507,9 @@
       aa: Q.aa,
       level: perf.level,
       half: perf.half,
-      running: running
+      running: running,
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles
     };
   };
   api.ready = true;
@@ -1137,7 +1526,7 @@
   // коробки, наведения или распаковки (короткие «замирания»).
   // Экран в это время закрыт прелоадером или шторкой.
   function warmUp() {
-    var objs = [giftSpin, interior, card, glowSprite, lidLining].concat(linings);
+    var objs = [giftSpin, interior, card, glowSprite, lidLining, flame].concat(linings, beams, lamps);
     var was = objs.map(function (o) { return o.visible; });
     objs.forEach(function (o) { o.visible = true; });
     var op = glowSprite.material.opacity;
@@ -1150,7 +1539,7 @@
   }
 
   function playIntro() {
-    if (window.gsap && !reduced) {
+    if (window.gsap && !reduced && !backArrival) {
       gsap.to(params, { intro: 1, duration: 2, ease: 'power3.out', delay: 0.1 });
     } else {
       params.intro = 1;
@@ -1163,10 +1552,12 @@
   if (document.fonts && document.fonts.load) {
     Promise.all([
       document.fonts.load('600 120px Unbounded', SC.foilText || 'ДАРГО'),
-      document.fonts.load('500 40px Onest', SC.foilSubtext || 'ПОДАРКИ')
+      document.fonts.load('500 40px Onest', SC.foilSubtext || 'ПОДАРКИ'),
+      document.fonts.load('400 80px "Great Vibes"', 'ручная работа')
     ]).then(function () {
       K.refreshText();
       redraw(cardTex, drawCard);
+      redraw(atlasTex, drawAtlas);
     }).catch(noop);
   }
 
@@ -1175,6 +1566,176 @@
      ------------------------------------------------------------------------ */
 
   // (бумага, крышка, табличка, тиснение, градиенты, «студия» — в boxkit.js)
+
+  // Атлас картинок для предметов внутри коробки (4×2 клетки по 256 px):
+  // 0 — закат над морем, 1 — горы и озеро, 2 — поле с деревом (снимки-«полароиды»),
+  // 3 — карандашный набросок цветка (лист в скетчбуке), 4 — этикетка свечи
+  function drawAtlas(g, w, h) {
+    var s = w / 4;
+    g.fillStyle = '#E9DFD0';
+    g.fillRect(0, 0, w, h);
+    cell(0, 0, photoSea);
+    cell(1, 0, photoMountains);
+    cell(2, 0, photoField);
+    cell(3, 0, sketchFlower);
+    cell(0, 1, candleLabel);
+
+    function cell(cx, cy, fn) {
+      g.save();
+      g.translate(cx * s, cy * s);
+      g.beginPath(); g.rect(0, 0, s, s); g.clip();
+      fn();
+      g.restore();
+    }
+    function vlinear(y0, y1, stops) {
+      var gr = g.createLinearGradient(0, y0, 0, y1);
+      stops.forEach(function (st) { gr.addColorStop(st[0], st[1]); });
+      return gr;
+    }
+    function poly(pts, fill) {
+      g.beginPath();
+      g.moveTo(pts[0][0] * s, pts[0][1] * s);
+      for (var i = 1; i < pts.length; i++) g.lineTo(pts[i][0] * s, pts[i][1] * s);
+      g.closePath();
+      g.fillStyle = fill;
+      g.fill();
+    }
+    function dot(x, y, r, fill) { g.beginPath(); g.arc(x * s, y * s, r * s, 0, Math.PI * 2); g.fillStyle = fill; g.fill(); }
+    // Плёночная тёплая виньетка — снимки выглядят «живыми»
+    function vignette() {
+      var gr = g.createRadialGradient(s / 2, s / 2, s * 0.25, s / 2, s / 2, s * 0.75);
+      gr.addColorStop(0, 'rgba(255,230,200,0)');
+      gr.addColorStop(1, 'rgba(70,40,20,0.38)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, s, s);
+    }
+
+    function photoSea() {
+      g.fillStyle = vlinear(0, s * 0.62, [[0, '#4E5F8C'], [0.5, '#D9907A'], [1, '#F7CB8F']]);
+      g.fillRect(0, 0, s, s * 0.62);
+      dot(0.62, 0.57, 0.08, 'rgba(255,238,205,0.95)');
+      poly([[0, 0.62], [0, 0.55], [0.1, 0.52], [0.22, 0.56], [0.34, 0.6], [0.4, 0.62]], '#3B4566');
+      g.fillStyle = vlinear(s * 0.6, s, [[0, '#7083A3'], [1, '#2A3555']]);
+      g.fillRect(0, s * 0.6, s, s * 0.4);
+      g.fillStyle = 'rgba(255,214,160,0.65)';
+      for (var i = 0; i < 8; i++) {
+        var ww = s * (0.16 - i * 0.016);
+        g.fillRect(s * 0.62 - ww / 2, s * (0.64 + i * 0.045), ww, s * 0.012);
+      }
+      vignette();
+    }
+
+    function photoMountains() {
+      g.fillStyle = vlinear(0, s * 0.6, [[0, '#9DB3C7'], [1, '#EEE3D2']]);
+      g.fillRect(0, 0, s, s);
+      poly([[0, 0.62], [0.18, 0.3], [0.3, 0.42], [0.48, 0.18], [0.7, 0.45], [0.84, 0.34], [1, 0.5], [1, 0.62]], '#8C98AA');
+      poly([[0.41, 0.26], [0.48, 0.18], [0.55, 0.27], [0.5, 0.25], [0.46, 0.29]], '#F4F1EC');
+      poly([[0.13, 0.38], [0.18, 0.3], [0.23, 0.37], [0.19, 0.35]], '#F4F1EC');
+      poly([[0, 0.62], [0.12, 0.48], [0.3, 0.58], [0.55, 0.46], [0.78, 0.6], [1, 0.52], [1, 0.62]], '#5E6E66');
+      g.fillStyle = vlinear(s * 0.62, s, [[0, '#7F95A6'], [1, '#3F5560']]);
+      g.fillRect(0, s * 0.62, s, s * 0.38);
+      g.globalAlpha = 0.35;
+      poly([[0, 0.62], [0.12, 0.74], [0.3, 0.66], [0.55, 0.78], [0.78, 0.64], [1, 0.72], [1, 0.62]], '#5E6E66');
+      g.globalAlpha = 1;
+      poly([[0, 1], [0, 0.86], [0.2, 0.9], [0.4, 1]], '#3D4A3A');
+      vignette();
+    }
+
+    function photoField() {
+      g.fillStyle = vlinear(0, s * 0.62, [[0, '#E8B56E'], [1, '#F7E2B5']]);
+      g.fillRect(0, 0, s, s);
+      dot(0.24, 0.42, 0.07, 'rgba(255,246,220,0.95)');
+      g.fillStyle = vlinear(s * 0.55, s, [[0, '#9AA25C'], [1, '#5E6B3A']]);
+      g.beginPath();
+      g.moveTo(0, s * 0.62);
+      g.bezierCurveTo(s * 0.3, s * 0.54, s * 0.6, s * 0.6, s, s * 0.56);
+      g.lineTo(s, s); g.lineTo(0, s); g.closePath();
+      g.fill();
+      g.fillStyle = '#4A3A2A';
+      g.fillRect(s * 0.68, s * 0.42, s * 0.025, s * 0.17);
+      dot(0.69, 0.38, 0.09, '#5B6B3A');
+      dot(0.63, 0.42, 0.06, '#66773F');
+      dot(0.75, 0.43, 0.065, '#53622F');
+      g.strokeStyle = 'rgba(70,80,40,0.5)';
+      g.lineWidth = s * 0.006;
+      for (var i = 0; i < 26; i++) {
+        var x = (i * 37 % 100) / 100 * s, y = s * (0.72 + (i * 53 % 28) / 100);
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + s * 0.01, y - s * 0.04); g.stroke();
+      }
+      vignette();
+    }
+
+    // Карандашный набросок цветка на кремовой бумаге
+    function sketchFlower() {
+      g.fillStyle = '#F3ECDF';
+      g.fillRect(0, 0, s, s);
+      g.strokeStyle = 'rgba(62,56,50,0.85)';
+      g.lineCap = 'round';
+      g.lineWidth = s * 0.008;
+      g.beginPath();
+      g.moveTo(s * 0.5, s * 0.92);
+      g.bezierCurveTo(s * 0.47, s * 0.75, s * 0.55, s * 0.6, s * 0.5, s * 0.42);
+      g.stroke();
+      [[-1, 0.72], [1, 0.62]].forEach(function (l) {
+        g.beginPath();
+        g.moveTo(s * 0.5, s * l[1]);
+        g.quadraticCurveTo(s * (0.5 + l[0] * 0.2), s * (l[1] - 0.14), s * (0.5 + l[0] * 0.27), s * (l[1] - 0.04));
+        g.quadraticCurveTo(s * (0.5 + l[0] * 0.14), s * (l[1] + 0.03), s * 0.5, s * l[1]);
+        g.stroke();
+      });
+      for (var p = 0; p < 6; p++) {
+        var a = p / 6 * Math.PI * 2 + 0.3;
+        g.save();
+        g.translate(s * 0.5, s * 0.33);
+        g.rotate(a);
+        g.beginPath();
+        g.ellipse(s * 0.11, 0, s * 0.1, s * 0.055, 0, 0, Math.PI * 2);
+        g.stroke();
+        g.lineWidth = s * 0.004;
+        g.beginPath(); g.moveTo(s * 0.04, 0); g.lineTo(s * 0.16, 0); g.stroke();
+        g.lineWidth = s * 0.008;
+        g.restore();
+      }
+      g.fillStyle = '#F3ECDF';
+      dot(0.5, 0.33, 0.045, '#F3ECDF');
+      g.beginPath(); g.arc(s * 0.5, s * 0.33, s * 0.045, 0, Math.PI * 2); g.stroke();
+      g.lineWidth = s * 0.004;
+      for (var k = 0; k < 7; k++) {
+        g.beginPath();
+        g.moveTo(s * (0.47 + k * 0.01), s * 0.3);
+        g.lineTo(s * (0.465 + k * 0.01), s * 0.36);
+        g.stroke();
+      }
+      g.strokeStyle = 'rgba(62,56,50,0.35)';
+      for (var t = 0; t < 9; t++) {
+        g.beginPath();
+        g.moveTo(s * (0.62 + t * 0.012), s * 0.78);
+        g.lineTo(s * (0.58 + t * 0.012), s * 0.86);
+        g.stroke();
+      }
+    }
+
+    // Этикетка свечи: крафт, «ручная работа». На банке клетка растянута
+    // по ширине в 1.7 раза, поэтому рисуем сжатым по горизонтали
+    function candleLabel() {
+      g.fillStyle = '#C9A274';
+      g.fillRect(0, 0, s, s);
+      g.strokeStyle = 'rgba(74,52,38,0.7)';
+      g.lineWidth = s * 0.012;
+      g.strokeRect(s * 0.05, s * 0.08, s * 0.9, s * 0.84);
+      g.save();
+      g.translate(s / 2, 0);
+      g.scale(1 / 1.7, 1);
+      g.fillStyle = '#4A3426';
+      g.textAlign = 'center';
+      g.font = '400 ' + Math.round(s * 0.36) + 'px "Great Vibes", cursive';
+      g.fillText('ручная', 0, s * 0.43);
+      g.fillText('работа', 0, s * 0.72);
+      g.font = '600 ' + Math.round(s * 0.09) + 'px Onest, Arial, sans-serif';
+      g.fillText('СВЕЧА · №07', 0, s * 0.86);
+      g.restore();
+    }
+  }
 
   // Открытка: кремовая бумага, золотая рамка, надпись
   function drawCard(g, w, h) {
