@@ -165,7 +165,6 @@
 .qz-range input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.15); }
 .qz-range input[type="range"]:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 14px; }
 .qz-range__scale { display: flex; justify-content: space-between; font-size: .85rem; font-weight: 600; color: var(--ink-60); }
-.qz-field { margin-top: 4px; }
 
 /* ---------- Итог: подборка вещей под ответы ----------
    Карточки вещей и пустые слоты — общие стили из style.css (.products, .product) */
@@ -188,7 +187,6 @@
   font-size: .84rem; font-weight: 500; color: var(--ink-80);
   background: var(--surface); box-shadow: inset 0 0 0 1px var(--ink-06);
 }
-.qz-tags__no { color: var(--terracotta-deep); font-weight: 600; }
 .qz-tags .qz-tags__dir { padding: 0; background: var(--espresso); box-shadow: none; }
 .qz-tags__dir a { display: block; padding: 6px 14px; color: var(--cream-80); transition: color .3s; }
 .qz-tags__dir a:hover { color: var(--cream); }

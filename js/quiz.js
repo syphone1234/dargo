@@ -14,8 +14,8 @@
    • Enter — «Дальше», клавиши 1–9 — выбор варианта.
 
    Логика вопросов: у варианта может быть условие (третий элемент в data.js),
-   например «Алкоголь» — всем, кроме детей и подростков; «Мелкие детали» — только
-   малышам. Вариант показываем, только если условие сходится с ответами выше.
+   например «Юбилей» — всем, кроме детей и подростков; «Рождение или крестины» —
+   только малышам до 3 лет. Вариант показываем, только если условие сходится с ответами выше.
    Поменяли ответ — prune() снимает ответы ниже, которые больше не подходят.
    ========================================================================== */
 (function () {
@@ -42,7 +42,7 @@
     var presetItem = find(preset);
     if (!presetItem) preset = '';
 
-    // Ответы: { who: 'partner', interests: ['books'], avoid: ['sweets'], avoidText: '…', budget: 5000 }
+    // Ответы: { who: 'partner', age: '26-35', occasion: 'birthday', interests: ['books'], budget: 5000 }
     var answers = load();
     var current = -1;          // −1 — вступление, 0…n−1 — вопросы, n — подборка вещей
 
@@ -83,6 +83,8 @@
     // Снимаем ответы, которых больше нет среди вариантов (по порядку вопросов:
     // сменили «кому» — проверяем возраст, по новому возрасту — повод и так далее)
     function prune() {
+      // Ответы на вопросы, которых больше нет (черновик прошлой версии анкеты)
+      for (var k in answers) if (!question(k)) delete answers[k];
       questions.forEach(function (q) {
         var v = answers[q.id];
         if (v == null || (q.type !== 'single' && q.type !== 'multi')) return;
@@ -105,7 +107,7 @@
     function valid(q) {
       var v = answers[q.id];
       if (q.type === 'single') return !!v;
-      if (q.type === 'multi') return q.id === 'avoid' ? true : !!(v && v.length);  // «что не дарить» — по желанию
+      if (q.type === 'multi') return !!(v && v.length);
       return true;
     }
 
@@ -113,9 +115,9 @@
     function recommend() {
       if (preset) return preset;
       var a = answers, ints = a.interests || [];
-      var avoid = (a.avoid || []).length + ((a.avoidText || '').trim() ? 1 : 0);
       function has(list) { return ints.some(function (x) { return list.indexOf(x) !== -1; }); }
-      if (avoid >= 2) return 'care';
+      // «С заботой о деталях» — малышам и тем, кому важно здоровье: подбор особенно бережный
+      if (a.age === '0-2' || has(['health'])) return 'care';
       if (['move', 'work', 'school', 'retire', 'wedding', 'baby', 'birth'].indexOf(a.occasion) !== -1) return 'events';
       if (a.occasion === 'anniversary' || a.who === 'partner') return 'story';
       if (has(['craft', 'cooking', 'sport', 'music', 'travel', 'tech', 'games', 'science', 'fashion'])) return 'hobby';
@@ -124,18 +126,16 @@
     }
 
     /* ---------- Подбор вещей из data.js → products ----------
-       Убираем то, что «точно не дарить», не по возрасту (поле ages)
-       и то, что заметно дороже бюджета.
+       Убираем то, что не по возрасту (поле ages), и то, что заметно дороже бюджета.
        Остальное сортируем по совпадениям: увлечения ×3, кому и повод ×2,
        направление ×1; при равенстве — что ближе к бюджету. */
     function matchProducts() {
       var b = budget();
-      var ints = answers.interests || [], avoid = answers.avoid || [], dir = recommend();
+      var ints = answers.interests || [], dir = recommend();
       function inList(arr, v) { return (arr || []).indexOf(v) !== -1; }
       return (U.products || []).filter(function (p) {
-        var kinds = [].concat(p.kind || []);
         if (p.ages && answers.age && !inList(p.ages, answers.age)) return false;
-        return (p.price || 0) <= b * 1.15 && !kinds.some(function (k) { return inList(avoid, k); });
+        return (p.price || 0) <= b * 1.15;
       }).map(function (p) {
         var s = 0;
         ints.forEach(function (x) { if (inList(p.interests, x)) s += 3; });
@@ -183,10 +183,6 @@
               '<span class="qz-opt__label">' + rich(o[1]) + '</span>' +
               '<span class="qz-opt__mark" aria-hidden="true"></span></button>';
           }).join('') + '</div>';
-        if (q.textLabel) {
-          body += '<div class="field qz-field"><label for="qz-text">' + rich(q.textLabel) + '</label>' +
-            '<input id="qz-text" type="text" autocomplete="off" data-text-answer placeholder="' + esc(q.textPlaceholder || '') + '" value="' + esc(answers.avoidText || '') + '"></div>';
-        }
       } else if (q.type === 'range') {
         var v = budget();
         body = '<div class="qz-range">' +
@@ -222,9 +218,6 @@
       });
       (answers.interests || []).forEach(function (x) { chips.push(esc(plain(label(question('interests'), x)))); });
       chips.push(rich(R.budget || 'до') + ' ' + esc(money(budget())));
-      (answers.avoid || []).forEach(function (x) {
-        chips.push('<span class="qz-tags__no">' + rich(R.without || 'без') + '</span> ' + esc(plain(label(question('avoid'), x))).toLowerCase());
-      });
 
       return '<section class="qz-screen qz-result">' +
         '<header class="qz-result__head">' +
@@ -335,8 +328,6 @@
       $$('[data-opt]', stage).forEach(function (b) {
         b.addEventListener('click', function () { choose(q, b); });
       });
-      var txt = $('[data-text-answer]', stage);
-      if (txt) txt.addEventListener('input', function () { answers.avoidText = txt.value; save(); });
 
       // Бюджет: ползунок
       var range = $('[data-range]', stage);
