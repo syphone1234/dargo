@@ -657,8 +657,16 @@ html.is-unboxed { overflow: hidden; }
 .is-unboxed .header__cta { --btn-bg: var(--champagne); --btn-fg: var(--espresso); --btn-fill: var(--cream); box-shadow: none; }
 .is-unboxed .cursor__circle { border-color: var(--cream-60); }
 .is-unboxed .cursor.is-hover .cursor__circle { background: rgba(243, 236, 227, .16); }
-.is-unboxed .cursor.is-label .cursor__circle { transform: scale(1.75); background: rgba(232, 216, 190, .84); }   /* меньше — не закрывает отделение */
-.is-unboxed .cursor__label { color: var(--espresso); }
+/* Над отделениями — маленький круг с точкой, подпись — плашкой сбоку: курсор не закрывает вещи */
+.is-unboxed .cursor.is-label .cursor__circle { transform: scale(.82); background: rgba(232, 216, 190, .18); border-color: rgba(243, 236, 227, .8); }
+.is-unboxed .cursor.is-label.is-down .cursor__circle { transform: scale(.66); }
+.is-unboxed .cursor.is-label .cursor__dot { opacity: 1; }
+.is-unboxed .cursor__label {
+  padding: 5px 10px; border-radius: var(--r-pill);
+  font-size: 10px; color: var(--cream); background: rgba(14, 10, 8, .74);
+  transform: translate3d(calc(50% + 18px), 0, 0) scale(.85);
+}
+.is-unboxed .cursor.is-label .cursor__label { transform: translate3d(calc(50% + 26px), 0, 0); }
 .is-unboxed .cursor__dot { background: var(--gold-light); }
 
 .unbox {
