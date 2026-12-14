@@ -185,7 +185,8 @@
         '<p class="footer__word" aria-hidden="true" data-text="brand.logo"></p>' +
         '<div class="container footer__bottom">' +
           '<p>© <span data-year></span> <span data-text="footer.copyright"></span></p>' +
-          '<a href="privacy.html" data-text="footer.privacy"></a>' +
+          '<p class="footer__links"><a href="' + navHref('#terms') + '" data-text="footer.terms"></a>' +
+            '<a href="privacy.html" data-text="footer.privacy"></a></p>' +
         '</div>';
     }
   }
@@ -379,6 +380,21 @@
         return '<details class="faq__item"><summary>' + rich(f.q) + '</summary><p>' + rich(f.a) + '</p></details>';
       }).join('');
     }
+
+    // Условия: комиссия, упаковка, доставка, личные данные (главная и «Бизнесу»).
+    // Отдельный блок, а не строчки в карточках разделов. Цены — из data.js → prices
+    var TR = D.terms || {};
+    $$('[data-terms]').forEach(function (el) {
+      el.innerHTML = (TR.items || []).map(function (t, i) {
+        return '<li class="terms__item' + (i === 0 ? ' terms__item--accent' : '') + '">' +
+          '<span class="terms__label">' + rich(t.label) + '</span>' +
+          '<span class="terms__value">' + rich(t.value) + '</span>' +
+          '<p class="terms__text">' + rich(t.text) + '</p>' +
+          (t.link ? '<a class="terms__link" href="' + escapeHtml(t.link.href) + '">' + rich(t.link.label) +
+            ' <span aria-hidden="true">→</span></a>' : '') +
+        '</li>';
+      }).join('');
+    });
 
     $$('[data-year]').forEach(function (el) { el.textContent = new Date().getFullYear(); });
   }

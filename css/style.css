@@ -1151,6 +1151,36 @@ html.is-unboxed { overflow: hidden; }
 .dir__card--dark .dir__text { color: var(--cream-80); }
 .dir__card--dark .dir__arrow { background: var(--champagne); color: var(--espresso); }
 
+/* Условия: цены, комиссия, личные данные (data.js → terms) — отдельный блок.
+   Сетка «с волосяными линиями»: плитки на фоне цвета линии, зазор 1px */
+.terms__grid {
+  display: grid; gap: 1px;
+  background: var(--ink-12);
+  border: 1px solid var(--ink-12);
+  border-radius: var(--r-l); overflow: hidden;
+}
+.terms__item {
+  display: grid; align-content: start; gap: 8px;
+  padding: clamp(22px, 2.6vw, 34px);
+  background: var(--surface);
+}
+.terms__label { font-size: var(--fs-small); font-weight: 600; color: var(--ink-60); }
+.terms__value {
+  font-family: var(--font-display); font-weight: 400;
+  font-size: clamp(1.7rem, 3.1vw, 2.5rem); line-height: 1.08; letter-spacing: -.03em;
+  margin-bottom: 4px;
+}
+.terms__item--accent .terms__value { color: var(--terracotta); }
+.terms__text { color: var(--ink-80); max-width: 26rem; }
+.terms__link {
+  justify-self: start; margin-top: 4px;
+  font-weight: 600; color: var(--terracotta-deep);
+  text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px;
+}
+.terms__link:hover { text-decoration-thickness: 2px; }
+@media (min-width: 640px) { .terms__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1000px) { .terms__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
 /* Поля форм (анкета, заявка для бизнеса) */
 .field { display: grid; gap: 7px; }
 .field label { font-size: .85rem; font-weight: 600; color: var(--ink-80); }
@@ -1342,13 +1372,10 @@ a.product__card:hover .product__media img { transform: scale(1.05); }
   font-size: var(--fs-small); color: var(--cream-60);
 }
 .footer__bottom a { text-decoration: underline; text-underline-offset: 3px; }
+.footer__links { display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .footer__bottom a:hover { color: var(--gold-light); }
 .footer :focus-visible { box-shadow: 0 0 0 3px #1F1611, 0 0 0 5px var(--gold-light); }
 
-/* Простая страница политики (privacy.html) */
-.page-simple { min-height: 100vh; padding: 120px var(--pad) 80px; max-width: 760px; margin: 0 auto; display: grid; gap: 22px; align-content: start; }
-.page-simple h1 { font-family: var(--font-display); font-weight: 500; font-size: min(var(--fs-h2), 8.4vw); line-height: 1.06; letter-spacing: -.03em; overflow-wrap: break-word; hyphens: auto; }
-.page-simple .logo { justify-self: start; }
 
 /* Счётчик FPS (index.html?fps) */
 .fps {

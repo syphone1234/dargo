@@ -12,6 +12,11 @@
    • quiz.html?c=story — анкета сразу с выбранным направлением;
    • ответы сохраняются в localStorage (можно закрыть и вернуться);
    • Enter — «Дальше», клавиши 1–9 — выбор варианта.
+
+   Логика вопросов: у варианта может быть условие (третий элемент в data.js),
+   например «Алкоголь» — всем, кроме детей и подростков; «Мелкие детали» — только
+   малышам. Вариант показываем, только если условие сходится с ответами выше.
+   Поменяли ответ — prune() снимает ответы ниже, которые больше не подходят.
    ========================================================================== */
 (function () {
   'use strict';
@@ -45,8 +50,53 @@
     function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } }
     function save() { try { localStorage.setItem(KEY, JSON.stringify(answers)); } catch (e) { /* не страшно */ } }
     function question(id) { return questions.filter(function (q) { return q.id === id; })[0]; }
+
+    /* ---------- Условия вариантов ----------
+       { who: [...], age: [...] } — ответ должен быть одним из списка;
+       { not: { who: [...] } }    — и не быть одним из этих.
+       Если на вопрос ещё не ответили, условие по нему не мешает. */
+    function fits(c) {
+      if (!c) return true;
+      var k, v, not = c.not || {};
+      for (k in c) {
+        v = answers[k];
+        if (k !== 'not' && v && c[k].indexOf(v) === -1) return false;
+      }
+      for (k in not) {
+        v = answers[k];
+        if (v && not[k].indexOf(v) !== -1) return false;
+      }
+      return true;
+    }
+
+    // Варианты, которые подходят под ответы. Одно значение может иметь несколько
+    // подписей для разных получателей — берём первую подходящую.
+    function opts(q) {
+      var seen = {};
+      return ((q && q.options) || []).filter(function (o) {
+        if (seen[o[0]] || !fits(o[2])) return false;
+        seen[o[0]] = true;
+        return true;
+      });
+    }
+
+    // Снимаем ответы, которых больше нет среди вариантов (по порядку вопросов:
+    // сменили «кому» — проверяем возраст, по новому возрасту — повод и так далее)
+    function prune() {
+      questions.forEach(function (q) {
+        var v = answers[q.id];
+        if (v == null || (q.type !== 'single' && q.type !== 'multi')) return;
+        var ok = opts(q).map(function (o) { return o[0]; });
+        if (q.type === 'single') { if (ok.indexOf(v) === -1) delete answers[q.id]; }
+        else answers[q.id] = [].concat(v).filter(function (x) { return ok.indexOf(x) !== -1; });
+      });
+    }
+
+    // Заголовок вопроса под получателя: «Сколько лет ребёнку?»
+    function titleOf(q) { return (q.titleBy && q.titleBy[answers.who]) || q.title; }
+
     function label(q, v) {
-      var o = ((q && q.options) || []).filter(function (x) { return x[0] === v; })[0];
+      var o = opts(q).concat((q && q.options) || []).filter(function (x) { return x[0] === v; })[0];
       return o ? o[1] : v;
     }
     function budget() { return answers.budget || rangeQ.value || 5000; }
@@ -66,15 +116,16 @@
       var avoid = (a.avoid || []).length + ((a.avoidText || '').trim() ? 1 : 0);
       function has(list) { return ints.some(function (x) { return list.indexOf(x) !== -1; }); }
       if (avoid >= 2) return 'care';
-      if (a.occasion === 'move' || a.occasion === 'work') return 'events';
+      if (['move', 'work', 'school', 'retire', 'wedding', 'baby', 'birth'].indexOf(a.occasion) !== -1) return 'events';
       if (a.occasion === 'anniversary' || a.who === 'partner') return 'story';
-      if (has(['craft', 'cooking', 'sport', 'music', 'travel', 'tech'])) return 'hobby';
-      if (has(['home', 'nature', 'beauty', 'books'])) return 'local';
+      if (has(['craft', 'cooking', 'sport', 'music', 'travel', 'tech', 'games', 'science', 'fashion'])) return 'hobby';
+      if (has(['home', 'nature', 'beauty', 'books', 'garden', 'health', 'toys'])) return 'local';
       return 'story';
     }
 
     /* ---------- Подбор вещей из data.js → products ----------
-       Убираем то, что «точно не дарить», и то, что заметно дороже бюджета.
+       Убираем то, что «точно не дарить», не по возрасту (поле ages)
+       и то, что заметно дороже бюджета.
        Остальное сортируем по совпадениям: увлечения ×3, кому и повод ×2,
        направление ×1; при равенстве — что ближе к бюджету. */
     function matchProducts() {
@@ -83,6 +134,7 @@
       function inList(arr, v) { return (arr || []).indexOf(v) !== -1; }
       return (U.products || []).filter(function (p) {
         var kinds = [].concat(p.kind || []);
+        if (p.ages && answers.age && !inList(p.ages, answers.age)) return false;
         return (p.price || 0) <= b * 1.15 && !kinds.some(function (k) { return inList(avoid, k); });
       }).map(function (p) {
         var s = 0;
@@ -122,9 +174,9 @@
       var q = questions[i];
       var body = '';
       if (q.type === 'single' || q.type === 'multi') {
-        var sel = answers[q.id];
-        body = '<div class="qz-opts' + (q.options.length > 6 ? ' qz-opts--many' : '') + '" role="' + (q.type === 'single' ? 'radiogroup' : 'group') + '" aria-labelledby="qz-q">' +
-          q.options.map(function (o, k) {
+        var sel = answers[q.id], list = opts(q);
+        body = '<div class="qz-opts' + (list.length > 6 ? ' qz-opts--many' : '') + '" role="' + (q.type === 'single' ? 'radiogroup' : 'group') + '" aria-labelledby="qz-q">' +
+          list.map(function (o, k) {
             var on = q.type === 'single' ? sel === o[0] : (sel || []).indexOf(o[0]) !== -1;
             return '<button type="button" class="qz-opt" role="' + (q.type === 'single' ? 'radio' : 'checkbox') + '" aria-checked="' + on + '" data-opt="' + esc(o[0]) + '">' +
               '<span class="qz-opt__key" aria-hidden="true">' + (k < 9 ? k + 1 : '') + '</span>' +
@@ -148,7 +200,7 @@
         '<div class="qz-q">' +
           '<span class="qz-q__big" aria-hidden="true">' + pad2(i + 1) + '</span>' +
           '<p class="qz-q__num">' + rich(Q.step || 'Вопрос') + ' ' + (i + 1) + ' ' + rich(Q.of || 'из') + ' ' + questions.length + '</p>' +
-          '<h1 class="qz-q__title" id="qz-q">' + rich(q.title) + '</h1>' +
+          '<h1 class="qz-q__title" id="qz-q">' + rich(titleOf(q)) + '</h1>' +
           (q.hint ? '<p class="qz-q__hint">' + rich(q.hint) + '</p>' : '') +
         '</div>' +
         '<div class="qz-a">' + body +
@@ -165,7 +217,7 @@
       var found = matchProducts();
       var dirItem = find(recommend());
       var chips = [];
-      ['who', 'occasion'].forEach(function (id) {
+      ['who', 'age', 'occasion'].forEach(function (id) {
         if (answers[id]) chips.push(esc(plain(label(question(id), answers[id]))));
       });
       (answers.interests || []).forEach(function (x) { chips.push(esc(plain(label(question('interests'), x)))); });
@@ -306,6 +358,7 @@
       var v = b.getAttribute('data-opt');
       if (q.type === 'single') {
         answers[q.id] = v;
+        prune();
         $$('[data-opt]', stage).forEach(function (x) { x.setAttribute('aria-checked', String(x === b)); });
         save();
         updateNext();
@@ -350,6 +403,9 @@
       }
     });
 
+    // Черновик мог остаться от прошлой версии анкеты — снимаем то, чего уже нет
+    prune();
+    save();
     show(-1, 1);
   };
 })();

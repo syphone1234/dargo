@@ -6,6 +6,7 @@
      packaging.html          — упаковка: базовая и премиальная, 3D-примерочная форм и цветов
      business.html           — для компаний: цифры, преимущества, форма заявки
      faq.html                — все вопросы и ответы
+     privacy.html            — политика конфиденциальности (data.js → privacy)
 
    Подключается ДО ui.js. Регистрирует window.DargoPage(U): ui.js вызывает его
    при рендере и передаёт утилиты (U.rich, U.escapeHtml, U.formatPrice…).
@@ -346,6 +347,14 @@
           '</div>' +
         '</section>' +
 
+        // Условия: комиссия, доставка, данные — те же плитки, что на главной (заполнит ui.js)
+        '<section class="section terms" aria-labelledby="terms-title">' +
+          '<div class="container">' +
+            head((D.terms || {}).eyebrow, (D.terms || {}).title, (D.terms || {}).lead, 'terms-title') +
+            '<ul class="terms__grid" data-terms data-reveal></ul>' +
+          '</div>' +
+        '</section>' +
+
         '<section class="section section--tinted" id="request" aria-labelledby="req-title">' +
           '<div class="container split">' +
             head(Bz.formEyebrow, Bz.formTitle, Bz.formLead, 'req-title') +
@@ -390,6 +399,34 @@
           '</div>' +
         '</section>';
       // Сам список вопросов заполнит ui.js (как на главной) — по атрибуту data-faq
+    }
+
+    /* ======================================================================
+       ПОЛИТИКА КОНФИДЕНЦИАЛЬНОСТИ: privacy.html
+       ====================================================================== */
+    if (U.page === 'privacy') {
+      var Pv = D.privacy || {};
+      main.innerHTML =
+        hero({ eyebrow: Pv.eyebrow, title: Pv.title, lead: Pv.lead,
+          aside: Pv.note ? '<p class="policy-note">' + rich(Pv.note) + '</p>' : '' }) +
+        '<section class="section section--first">' +
+          '<div class="container faq-page">' +
+            '<ol class="policy" data-stagger>' + (Pv.sections || []).map(function (s, i) {
+              return '<li class="policy__item">' +
+                '<span class="policy__num">' + pad2(i + 1) + '</span>' +
+                '<h2 class="policy__title">' + rich(s.title) + '</h2>' +
+                '<ul class="policy__list">' + (s.items || []).map(function (t) {
+                  return '<li>' + rich(t) + '</li>';
+                }).join('') + '</ul>' +
+              '</li>';
+            }).join('') + '</ol>' +
+            '<aside class="faq-contact" data-reveal>' +
+              '<h2>' + rich(Pv.contactTitle || '') + '</h2>' +
+              '<p>' + rich(Pv.contactText || '') + '</p>' +
+              button(U.page === 'home' ? '#terms' : 'index.html#terms', Pv.terms || 'Условия', 'btn--light', true) +
+            '</aside>' +
+          '</div>' +
+        '</section>';
     }
 
     /* ---------- Подборки: фильтр по категориям и сортировка ---------- */

@@ -1,23 +1,62 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" class="no-js" data-page="privacy">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Политика конфиденциальности — dargo</title>
+  <meta name="description" content="Какие данные нужны сервису dargo, зачем и как мы их бережём.">
+  <meta name="theme-color" content="#E9DFD3">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231C1613'/%3E%3Cpath d='M32 32 32 7 26.5 26.5Z' fill='%23F6E3B8'/%3E%3Cpath d='M32 32 32 7 37.5 26.5Z' fill='%23E3C48E'/%3E%3Cpath d='M32 32 57 32 37.5 26.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 57 32 37.5 37.5Z' fill='%239A7443'/%3E%3Cpath d='M32 32 32 57 37.5 37.5Z' fill='%237A5A33'/%3E%3Cpath d='M32 32 32 57 26.5 37.5Z' fill='%23B08750'/%3E%3Cpath d='M32 32 7 32 26.5 37.5Z' fill='%23C9A063'/%3E%3Cpath d='M32 32 7 32 26.5 26.5Z' fill='%23EED39F'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=20261218">
+  <link rel="stylesheet" href="css/style.css?v=20261219">
+  <link rel="stylesheet" href="css/pages.css?v=20261219">
+  <!-- На внутренние страницы «въезжаем» из света: шторка сразу закрыта и открывается.
+       Вернулись назад (кнопкой браузера или «назад» на сайте) — без шторки, сразу (is-back) -->
+  <script>
+    (function (d) {
+      var c = d.documentElement, back = false;
+      try {
+        back = sessionStorage.getItem('dargo-back') === '1';
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (nav && nav.type === 'back_forward') back = true;
+      } catch (e) {}
+      c.className = c.className.replace('no-js', 'js') + (back ? ' is-back' : ' is-arriving');
+    })(document);
+  </script>
 </head>
+
+<!-- =========================================================================
+     privacy.html — политика конфиденциальности (data.js → privacy).
+     Вся разметка контента собирается в js/pages.js из данных js/data.js.
+     Скрипты: только GSAP + ScrollTrigger (появление блоков). Без 3D и Lenis —
+     страница лёгкая и открывается быстро.
+     ========================================================================= -->
 <body>
-  <!-- ЗАГЛУШКА: замените текст на настоящую политику обработки персональных данных -->
-  <main class="page-simple">
-    <a class="logo" href="index.html" aria-label="dargo — на главную"><span class="logo__mark" aria-hidden="true"></span><span class="logo__text">dargo</span></a>
-    <h1>Политика конфиденциальности</h1>
-    <p class="section__lead">Это демонстрационная страница-заглушка. Здесь будет текст о том, какие данные собирает сервис dargo, зачем и как они хранятся.</p>
-    <div class="placeholder">
-      <span class="placeholder__tag">privacy</span>
-      <p>Вставьте сюда полный текст политики.</p>
-    </div>
-    <p><a class="btn btn--dark" href="index.html"><span class="btn__label">← Вернуться на главную</span></a></p>
-  </main>
+
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <div class="transition" aria-hidden="true">
+    <div class="transition__fill"><span class="transition__word" data-text="brand.logo"></span></div>
+  </div>
+  <!-- «dargo» пишется пером — раньше остальных скриптов, чтобы писалось во время загрузки -->
+  <script src="js/word.js?v=20261219"></script>
+
+  <div class="cursor" aria-hidden="true">
+    <div class="cursor__ring"><div class="cursor__circle"></div><span class="cursor__label"></span></div>
+    <div class="cursor__dot"></div>
+  </div>
+
+  <header class="header" id="header" data-shell="header"></header>
+
+  <main id="main" tabindex="-1" data-page-root></main>
+
+  <footer class="footer" data-shell="footer"></footer>
+
+  <script src="libs/gsap.min.js"></script>
+  <script src="libs/ScrollTrigger.min.js"></script>
+
+  <script src="js/data.js?v=20261219"></script>
+  <script src="js/pages.js?v=20261219"></script>
+  <script src="js/ui.js?v=20261219"></script>
+  <script src="js/scroll.js?v=20261219"></script>
 </body>
 </html>
