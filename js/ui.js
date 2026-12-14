@@ -228,6 +228,23 @@
     return out;
   }
 
+  /* Фото товара не загрузилось (файла нет или он битый) — вместо «сломанной картинки»
+     аккуратная заглушка: звезда dargo и подпись «Фото скоро будет».
+     Событие error не всплывает, поэтому слушаем его на фазе перехвата: так ловятся
+     все карточки, и те, что появятся позже (полка распаковки, итог анкеты).
+     Подпись можно поменять в data.js → ui.noPhoto. */
+  function photoFallback(img) {
+    var media = img.parentNode;
+    if (!media || !media.classList || !media.classList.contains('product__media')) return;
+    media.classList.add('product__media--nophoto');
+    media.innerHTML = '<span class="product__ph" aria-hidden="true"></span>' +
+      '<span class="product__soon" aria-hidden="true">' + escapeHtml(get(D, 'ui.noPhoto') || 'Фото скоро будет') + '</span>';
+  }
+  doc.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'IMG') photoFallback(t);
+  }, true);
+
   function renderLines(el, lines) {
     if (!el || !lines) return;
     el.innerHTML = lines.map(function (line) { return '<span class="line">' + rich(line) + '</span>'; }).join('');
@@ -888,7 +905,10 @@
       $$('.shelf__list > li', shelfBody).forEach(function (li, k) { li.style.setProperty('--i', k); });
       shelf.style.setProperty('--glow', GLOW[i % GLOW.length]);
       edgeState();
+      shelfHeight();
     }
+    // Высота полки — для режима без 3D: список отделений поднимается ровно над ней
+    function shelfHeight() { root.style.setProperty('--shelf-h', shelf.offsetHeight + 'px'); }
     // Вещей больше, чем помещается: правый край ряда мягко тает (пока не долистали)
     function edgeState() {
       var list = $('.shelf__list', shelfBody);
@@ -977,7 +997,7 @@
       window.addEventListener('resize', function () {
         if (!shelfOpen) return;
         cancelAnimationFrame(areaRaf);
-        areaRaf = requestAnimationFrame(function () { edgeState(); sendArea(true); });
+        areaRaf = requestAnimationFrame(function () { edgeState(); shelfHeight(); sendArea(true); });
       });
     }
 

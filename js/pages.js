@@ -455,6 +455,8 @@
           if (mode === 'expensive') return (b._p.price || 0) - (a._p.price || 0);
           return a._i - b._i;
         }).forEach(function (li) { grid.appendChild(li); });
+        // карточки поменялись местами — пересчитываем, где каждая появляется
+        if (window.ScrollTrigger) window.ScrollTrigger.refresh();
       });
     }
 

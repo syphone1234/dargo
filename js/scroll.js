@@ -437,6 +437,24 @@
 
     $$('[data-stagger]').forEach(function (el) {
       if (seenBefore(el)) return;
+      var kids = [].slice.call(el.children);
+      // Длинный список (каталог, вещи направления): каждая карточка появляется,
+      // когда сама доходит до экрана, — иначе последние ждали бы очереди несколько секунд
+      if (kids.length > 8 && ScrollTrigger.batch) {
+        gsap.set(kids, { y: 70, opacity: 0 });
+        ScrollTrigger.batch(kids, {
+          start: 'top 92%', once: true,
+          onEnter: function (batch) {
+            // Резко пролистали вниз: карточки выше экрана — сразу на месте,
+            // анимируем только видимые, и вся группа укладывается в ~0,6 с
+            var shown = batch.filter(function (k) { return k.getBoundingClientRect().bottom > 0; });
+            gsap.set(batch.filter(function (k) { return shown.indexOf(k) < 0; }), { y: 0, opacity: 1 });
+            gsap.to(shown, { y: 0, opacity: 1, duration: 1.1, ease: 'power3.out', overwrite: true,
+              stagger: Math.min(0.08, 0.6 / Math.max(shown.length, 1)) });
+          }
+        });
+        return;
+      }
       gsap.from(el.children, {
         y: 70, opacity: 0, duration: 1.1, ease: 'power3.out', stagger: 0.1,
         scrollTrigger: { trigger: el, start: 'top 85%', once: true }

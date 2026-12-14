@@ -127,26 +127,38 @@
 
     /* ---------- Подбор вещей из data.js → products ----------
        Убираем то, что не по возрасту (поле ages), и то, что заметно дороже бюджета.
-       Остальное сортируем по совпадениям: увлечения ×3, кому и повод ×2,
-       направление ×1; при равенстве — что ближе к бюджету. */
+       Повод «Рождение малыша» — подарок для малыша, поэтому возраст тогда «до 3 лет».
+       Сначала — вещи именно для этого человека (поле who). Если их меньше MIN_FIT,
+       добавляем после них вещи, которые подходят по возрасту и бюджету.
+       Внутри — по совпадениям: увлечения ×3, повод ×2, направление ×1;
+       при равенстве — что ближе к бюджету. */
+    var MIN_FIT = 4;
     function matchProducts() {
       var b = budget();
       var ints = answers.interests || [], dir = recommend();
+      var age = answers.occasion === 'baby' ? '0-2' : answers.age;
       function inList(arr, v) { return (arr || []).indexOf(v) !== -1; }
-      return (U.products || []).filter(function (p) {
-        if (p.ages && answers.age && !inList(p.ages, answers.age)) return false;
-        return (p.price || 0) <= b * 1.15;
-      }).map(function (p) {
+      function score(p) {
         var s = 0;
         ints.forEach(function (x) { if (inList(p.interests, x)) s += 3; });
-        if (inList(p.who, answers.who)) s += 2;
         if (inList(p.occasions, answers.occasion)) s += 2;
         if (inList(p.dirs, dir)) s += 1;
-        s -= Math.abs(b - (p.price || 0)) / b * 0.5;
-        return { p: p, s: s };
-      }).sort(function (x, y) { return y.s - x.s; })
-        .slice(0, R.maxProducts || 12)
-        .map(function (x) { return x.p; });
+        return s - Math.abs(b - (p.price || 0)) / b * 0.5;
+      }
+      function byScore(list) {
+        return list.map(function (p) { return { p: p, s: score(p) }; })
+          .sort(function (x, y) { return y.s - x.s; })
+          .map(function (x) { return x.p; });
+      }
+      var fit = [], rest = [];
+      (U.products || []).forEach(function (p) {
+        if (p.ages && age && !inList(p.ages, age)) return;
+        if ((p.price || 0) > b * 1.15) return;
+        (!p.who || !answers.who || inList(p.who, answers.who) ? fit : rest).push(p);
+      });
+      fit = byScore(fit);
+      if (fit.length < MIN_FIT) fit = fit.concat(byScore(rest).slice(0, MIN_FIT - fit.length));
+      return fit.slice(0, R.maxProducts || 12);
     }
 
     /* ======================================================================
