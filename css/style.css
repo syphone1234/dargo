@@ -718,6 +718,7 @@ html.is-unboxed { overflow: hidden; }
 .unbox__list li { border-bottom: 1px solid var(--cream-15); }
 .unbox__row {
   display: grid; grid-template-columns: 2.2em 1fr auto; align-items: center; gap: 12px;
+  width: 100%; text-align: left;
   padding: 10px 8px; border-radius: 14px;
   transition: background-color .45s var(--ease-out), padding .6s var(--ease-out);
 }
@@ -752,7 +753,7 @@ html.is-unboxed { overflow: hidden; }
   .unbox .eyebrow { font-size: .7rem; }
   .unbox__lead { font-size: .9rem; line-height: 1.45; }
   .unbox__words { display: none; }
-  .unbox__open { display: none; }                 /* на телефоне отделение открывает второе касание */
+  .unbox__open { display: none; }                 /* на телефоне вещи показывает касание отделения */
   .unbox__close { width: 48px; padding: 0; justify-content: center; }
   .unbox__close-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
@@ -783,6 +784,133 @@ html.is-unboxed { overflow: hidden; }
 }
 .is-unboxed-ready .slot-hit__label { opacity: .9; transform: none; }
 .slot-hit.is-hl .slot-hit__label, .slot-hit:focus-visible .slot-hit__label { opacity: 1; background: var(--gold-light); color: var(--espresso); transform: translateY(-6px) scale(1.06); }
+
+/* ---------- Полка с вещами отделения (ui.js → initBox, scene.js → shelf) ----------
+   Выезжает снизу по клику на отделение; коробка поднимается над ней.
+   html.is-shelf — полка открыта. --glow — цвет подсветки выбранного
+   отделения (data.js → scene.underglow): им светится кромка полки. */
+.shelf {
+  --glow: #FFC46A;
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+  padding: 16px 0 max(16px, env(safe-area-inset-bottom));
+  border-radius: 26px 26px 0 0;
+  background: linear-gradient(180deg, rgba(24, 18, 14, .92), rgba(10, 7, 6, .97) 62%);
+  color: var(--cream);
+  pointer-events: none; visibility: hidden;
+  transform: translate3d(0, calc(100% + 80px), 0);
+  transition: transform .75s var(--ease-in-out), visibility 0s linear .75s;
+}
+.is-shelf .shelf { pointer-events: auto; visibility: visible; transform: none; transition: transform 1.1s var(--ease-out-4), visibility 0s; }
+/* светящаяся кромка и мягкое зарево над полкой — в цвет подсветки отделения */
+.shelf::before {
+  content: ''; position: absolute; left: 6%; right: 6%; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--glow) 25%, var(--glow) 75%, transparent);
+  opacity: .75;
+}
+.shelf::after {
+  content: ''; position: absolute; left: 12%; right: 12%; bottom: 100%; height: 80px;
+  background: radial-gradient(50% 100% at 50% 100%, var(--glow), transparent 72%);
+  opacity: .13; pointer-events: none;
+}
+.shelf__body { transition: opacity .3s var(--ease-out), transform .45s var(--ease-out); }
+.shelf__body.is-swap { opacity: 0; transform: translate3d(0, 8px, 0); transition-duration: .18s; }
+
+.shelf__head { display: flex; align-items: center; gap: 10px 18px; margin-bottom: 14px; }
+.shelf__heading { display: grid; gap: 3px; min-width: 0; margin-right: auto; }
+.shelf__eyebrow { font-size: .68rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--glow); }
+.shelf__title {
+  margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-family: var(--font-display); font-weight: 400; font-size: clamp(1.05rem, 1.6vw, 1.35rem); line-height: 1.2; letter-spacing: -.01em;
+}
+.shelf__count { font-size: .85rem; color: var(--cream-60); }
+.shelf__all { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: .9rem; white-space: nowrap; color: var(--champagne); }
+.shelf__all-icon {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--champagne); color: var(--espresso);
+  transition: transform .6s var(--ease-out);
+}
+.shelf__all:hover .shelf__all-icon { transform: rotate(-45deg); }
+.shelf__close {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%;
+  color: var(--cream); box-shadow: inset 0 0 0 1.5px var(--cream-15);
+  transition: background-color .4s var(--ease-out), color .4s, box-shadow .4s;
+}
+.shelf__close:hover { background: var(--cream); color: var(--espresso); box-shadow: none; }
+
+/* Ячейки — горизонтальные карточки в ряд; вещей много — ряд листается вбок */
+.shelf .shelf__list {
+  /* ширина ячейки: 4 в ряд на широком экране, 3 — на среднем, на телефоне видна часть следующей */
+  grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100% - 24px) / 3); gap: 12px;
+  overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none;
+}
+.shelf__list.is-scroll {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 72px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 72px), transparent);
+}
+.shelf__list.is-scroll.is-end { -webkit-mask-image: none; mask-image: none; }
+.shelf__list::-webkit-scrollbar { display: none; }
+.shelf__list > li { scroll-snap-align: start; }
+.is-shelf .shelf__list > li { animation: shelf-cell .8s var(--ease-out-4) both; animation-delay: calc(var(--i, 0) * 70ms + 160ms); }
+@keyframes shelf-cell { from { opacity: 0; transform: translate3d(0, 26px, 0); } }
+@media (min-width: 1100px) { .shelf .shelf__list { grid-auto-columns: calc((100% - 36px) / 4); } }
+/* мышью ряд листается колесом плавно и свободно — «примагничивание» только для пальца */
+@media (hover: hover) and (pointer: fine) { .shelf .shelf__list { scroll-snap-type: none; } }
+
+.shelf .product__card {
+  grid-template-rows: none; grid-template-columns: 76px minmax(0, 1fr); align-items: center;
+  padding: 8px; border-radius: 18px;
+  background: rgba(243, 236, 227, .045); box-shadow: inset 0 0 0 1px rgba(243, 236, 227, .08);
+}
+.shelf a.product__card:hover { box-shadow: inset 0 0 0 1px var(--glow); }
+.shelf .product__media, .shelf .product--empty .product__media {
+  margin: 0; border-radius: 12px;
+  background: radial-gradient(80% 70% at 50% 35%, rgba(243, 236, 227, .1), rgba(243, 236, 227, .03));
+  box-shadow: inset 0 0 0 1px rgba(243, 236, 227, .06);
+}
+.shelf .product__body { padding: 4px 8px 4px 14px; gap: 4px; }
+.shelf .product__cat, .shelf .product__num { font-size: .64rem; color: var(--cream-60); }
+.shelf .product__name {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: .95rem; color: var(--cream);
+}
+.shelf .product__note {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: .8rem; color: var(--cream-60);
+}
+.shelf .product__price { margin-top: 2px; font-size: 1rem; color: var(--gold-light); }
+.shelf .product--empty .product__card { background: rgba(243, 236, 227, .03); box-shadow: inset 0 0 0 1px rgba(243, 236, 227, .07); }
+.shelf .product__ph::before { width: 34%; background: var(--glow); opacity: .28; }   /* звезда dargo в цвет отделения */
+.shelf .product--empty .product__media::after { background-image: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, .08) 50%, transparent 70%); }
+.shelf .product__soon { display: none; }
+.shelf .product__line { height: 8px; background: rgba(243, 236, 227, .08); }
+
+/* Полка открыта: кнопки распаковки уходят (у полки свой «×») */
+.is-unboxed.is-shelf .unbox__inner > .unbox__actions {
+  opacity: 0; transform: translate3d(0, 14px, 0); visibility: hidden; pointer-events: none;
+  transition: opacity .3s var(--ease-out), transform .45s var(--ease-out), visibility 0s linear .45s;
+}
+/* Без 3D: список отделений плавно поднимается над полкой */
+.no-webgl.is-unboxed .unbox { transition: padding-bottom .9s var(--ease-out-4); }
+.no-webgl.is-shelf .unbox { padding-bottom: 250px; }
+/* Портрет (телефон): текст об отделении прячется — коробка встаёт между шапкой и полкой */
+@media (max-aspect-ratio: 9/10) {
+  .is-unboxed.is-shelf .unbox__inner > .unbox__info {
+    opacity: 0; transform: translate3d(0, -10px, 0); visibility: hidden; pointer-events: none;
+    transition: opacity .3s var(--ease-out), transform .45s var(--ease-out), visibility 0s linear .45s;
+  }
+}
+@media (max-width: 639px) {
+  .shelf { padding-top: 14px; border-radius: 22px 22px 0 0; }
+  .shelf__head { gap: 6px 12px; margin-bottom: 12px; }
+  .shelf__count { display: none; }
+  .shelf__close { width: 38px; height: 38px; }
+  .shelf .shelf__list { grid-auto-columns: 80%; margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad); scroll-padding: 0 var(--pad); }
+}
+@media (max-width: 419px) {
+  .shelf__all > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+/* Вернулись назад к открытой полке — сразу, без анимаций */
+.is-static .shelf, .is-static .shelf * { transition: none !important; animation: none !important; }
 
 /* Разбиение заголовков на слова/буквы (scroll.js) */
 .w { display: inline-block; overflow: hidden; vertical-align: top; padding: .06em .02em .14em; margin: -.06em -.02em -.14em; }

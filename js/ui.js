@@ -340,8 +340,9 @@
       }).join('');
     }
 
-    // Распаковка на главной: ссылки-номера над отделениями 3D-коробки
-    // и список отделений (виден только без 3D)
+    // Распаковка на главной: номера над отделениями 3D-коробки и список
+    // отделений (виден только без 3D). Это кнопки: клик открывает полку
+    // с вещами отделения прямо здесь, без перехода (ui.js → initBox)
     var U = D.unbox || {};
     var slots = (U.slots || []).map(function (id) {
       return items.filter(function (it) { return it.id === id; })[0];
@@ -349,23 +350,23 @@
     var ulist = $('[data-unbox-list]');
     if (ulist) {
       ulist.innerHTML = slots.map(function (it, i) {
-        return '<li><a class="unbox__row" href="' + escapeHtml(collHref(it.id)) + '" data-slot-link="' + i + '">' +
+        return '<li><button class="unbox__row" type="button" data-slot-row="' + i + '" aria-controls="shelf" aria-expanded="false">' +
           '<span class="unbox__num">' + escapeHtml(it.num) + '</span>' +
           '<span class="unbox__name"><span class="unbox__full">' + rich(it.title) + '</span>' +
             '<span class="unbox__short">' + rich(it.short || it.title) + '</span>' +
             (it.tags ? '<small>' + it.tags.map(escapeHtml).join(' · ') + '</small>' : '') + '</span>' +
           '<span class="unbox__go" aria-hidden="true">' + ARROW_SVG + '</span>' +
-        '</a></li>';
+        '</button></li>';
       }).join('');
     }
     var slotWrap = $('[data-slots]');
     if (slotWrap) {
       slotWrap.innerHTML = slots.map(function (it, i) {
         var name = get(U, 'details.' + it.id + '.title') || it.title;
-        return '<a class="slot-hit" href="' + escapeHtml(collHref(it.id)) + '" data-slot="' + i + '"' +
+        return '<button class="slot-hit" type="button" data-slot="' + i + '" aria-controls="shelf" aria-expanded="false"' +
           ' aria-label="' + escapeHtml((U.slotLabel ? U.slotLabel + ' ' : '') + it.num + ': ' + plain(name)) + '"' +
-          ' data-cursor="' + escapeHtml(U.open || 'Открыть') + '">' +
-          '<span class="slot-hit__label" aria-hidden="true">' + escapeHtml(it.num) + '</span></a>';
+          ' data-cursor="' + escapeHtml(U.open || 'Смотреть') + '">' +
+          '<span class="slot-hit__label" aria-hidden="true">' + escapeHtml(it.num) + '</span></button>';
       }).join('');
     }
 
@@ -621,8 +622,11 @@
         Наведение на отделение — его подсвечивает снизу цветной свет (scene.js),
         а слева вверху появляется текст о нём: название пишется «пером»
         (penSvg / penPlay), описание проявляется по буквам.
-        На телефоне: первое касание — подсветить и рассказать, второе — открыть.
-        Закрыть: кнопка «Собрать коробку», Esc или клик по тёмному фону.
+        Клик (касание) по отделению — никуда не уводит: снизу выезжает ПОЛКА
+        с вещами этого отделения (data.js → products, поле dirs), коробка
+        поднимается над ней. Клик по другому отделению — вещи на полке меняются.
+        Закрыть полку: «×» на ней, Esc или клик по тёмному фону;
+        коробку: кнопка «Собрать коробку», Esc или клик по фону (когда полка закрыта).
      ------------------------------------------------------------------------ */
   var unboxApi = null;
 
@@ -691,11 +695,17 @@
     var U = D.unbox || {};
     var ids = U.slots || [];
     var info = $('[data-unbox-info]', panel);
-    var rows = $$('[data-unbox-list] [data-slot-link]');
+    var rows = $$('[data-unbox-list] [data-slot-row]');
     var slotsEl = $$('[data-slot]');
+    var shelf = $('[data-shelf]', panel);
+    var shelfBody = shelf && $('[data-shelf-body]', shelf);
     var meta = $('meta[name="theme-color"]');
     var metaLight = meta ? meta.getAttribute('content') : '';
-    var lastPointer = 'mouse', armed = -1;
+    var lastPointer = 'mouse';
+    var selected = -1, shelfOpen = false;   // отделение, чьи вещи сейчас на полке
+    var SH = U.shelf || {};
+    var GLOW = get(D, 'scene.underglow') || ['#FF9A66', '#A6E3A0', '#FF8FB6', '#FFC46A'];   // цвет подсветки отделения
+    var swapTimer = 0, areaRaf = 0;
     doc.addEventListener('pointerdown', function (e) { lastPointer = e.pointerType || 'mouse'; }, true);
 
     // Шрифт для «пера» грузим заранее: к первому наведению он уже готов
@@ -730,8 +740,8 @@
         return '<span style="--d:' + (at + k * 0.09).toFixed(2) + 's">' + escapeHtml(w) + '</span>';
       }).join('');
       var link = i < 0 ? '' :
-        '<a class="unbox__open" href="' + escapeHtml(collHref(ids[i])) + '" data-slot-link="' + i + '" style="--d:' + (at + 0.3).toFixed(2) + 's">' +
-          escapeHtml(U.openSlot || U.open || '') + '<span class="unbox__open-icon" aria-hidden="true">' + ARROW_SVG + '</span></a>';
+        '<button class="unbox__open" type="button" data-shelf-open="' + i + '" aria-controls="shelf" style="--d:' + (at + 0.3).toFixed(2) + 's">' +
+          escapeHtml(U.openSlot || '') + '<span class="unbox__open-icon" aria-hidden="true">' + ARROW_SVG + '</span></button>';
       return '<p class="eyebrow unbox__eyebrow">' + escapeHtml(eyebrow) + '</p>' +
         '<h2 class="unbox__title"><span class="visually-hidden">' + escapeHtml(title) + '</span>' + penSvg(title) + '</h2>' +
         '<p class="unbox__lead">' + lead + '</p>' +
@@ -777,19 +787,26 @@
       try { saved = JSON.parse(sessionStorage.getItem('dargo-home') || 'null'); } catch (e) { saved = null; }
       var slot = saved && typeof saved.slot === 'number' && saved.slot < ids.length ? saved.slot : -1;
       fontReady.then(function () { if (isOpen && shown === null) show(slot, true); });
+      // полка была открыта — открываем сразу, без анимации
+      if (saved && typeof saved.shelf === 'number' && saved.shelf >= 0 && saved.shelf < ids.length) openShelf(saved.shelf, true);
     }
     // «Без анимаций» — только на первый кадр после возврата
     requestAnimationFrame(function () { requestAnimationFrame(function () { root.classList.remove('is-static'); }); });
     // Уходя, запоминаем, была ли коробка распакована и о каком отделении шла речь
     window.addEventListener('pagehide', function () {
-      try { sessionStorage.setItem('dargo-home', JSON.stringify({ unboxed: isOpen, slot: shown })); } catch (e) { /* не страшно */ }
+      try {
+        sessionStorage.setItem('dargo-home', JSON.stringify({ unboxed: isOpen, slot: shown, shelf: shelfOpen ? selected : -1 }));
+      } catch (e) { /* не страшно */ }
     });
 
+    // Подсветка: под курсором — это отделение; ушли с отделений — подсветка
+    // возвращается к тому, чьи вещи на полке (или гаснет, если полка закрыта)
     function highlight(i) {
-      rows.forEach(function (r, k) { r.classList.toggle('is-hl', k === i); });
-      slotsEl.forEach(function (r, k) { r.classList.toggle('is-hl', k === i); });
-      if (scene() && scene().highlight) scene().highlight(i);
-      if (i >= 0) want(i); else clearTimeout(showTimer);   // ушли с отделения — текст остаётся
+      var k = i >= 0 ? i : selected;
+      rows.forEach(function (r, n) { r.classList.toggle('is-hl', n === k); });
+      slotsEl.forEach(function (r, n) { r.classList.toggle('is-hl', n === k); });
+      if (scene() && scene().highlight) scene().highlight(k);
+      if (k >= 0) want(k); else clearTimeout(showTimer);   // ушли с отделения — текст остаётся
     }
     function bind(list) {
       list.forEach(function (el, i) {
@@ -801,15 +818,150 @@
     }
     bind(rows);
     bind(slotsEl);
-    // Касание: первое — подсветить и рассказать, второе — открыть
-    slotsEl.forEach(function (el, i) {
-      el.addEventListener('click', function (e) {
-        if (lastPointer === 'mouse' || armed === i) return;
-        e.preventDefault();
-        armed = i;
-        highlight(i);
+    // Клик или касание по отделению — полка с его вещами (без перехода)
+    slotsEl.concat(rows).forEach(function (el) {
+      el.addEventListener('click', function () {
+        openShelf(+(el.getAttribute('data-slot') || el.getAttribute('data-slot-row')));
       });
     });
+    // Мышью кнопка-отделение фокус не забирает: иначе после Esc вокруг
+    // отделения осталась бы рамка фокуса (с клавиатуры рамка, конечно, есть)
+    slotsEl.forEach(function (el) {
+      el.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    });
+    if (info) info.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-shelf-open]');
+      if (b) openShelf(+b.getAttribute('data-shelf-open'));
+    });
+
+    /* ---------- Полка с вещами отделения (выезжает снизу) ---------- */
+
+    // 1 вещь, 2 вещи, 5 вещей
+    function plural(n, forms) {
+      var a = n % 10, b = n % 100;
+      return forms[a === 1 && b !== 11 ? 0 : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? 1 : 2];
+    }
+    function shelfHtml(i) {
+      var id = ids[i];
+      var it = (D.directions && D.directions.items || []).filter(function (x) { return x.id === id; })[0] || {};
+      var title = get(U, 'details.' + id + '.title') || it.short || it.title || '';
+      // вещи направления: у товара в dirs есть его id
+      var own = (D.products || []).filter(function (p) { return (p.dirs || []).indexOf(id) >= 0; });
+      var count = own.length
+        ? own.length + ' ' + plural(own.length, SH.count || ['вещь', 'вещи', 'вещей'])
+        : (SH.empty || '');
+      return '<div class="shelf__head">' +
+          '<div class="shelf__heading">' +
+            '<p class="shelf__eyebrow">' + escapeHtml((U.slotLabel || '') + ' ' + pad2(i + 1) + (SH.eyebrow ? ' · ' + SH.eyebrow : '')) + '</p>' +
+            '<h2 class="shelf__title" id="shelf-title">' + escapeHtml(plain(title)) + '</h2>' +
+          '</div>' +
+          '<p class="shelf__count">' + escapeHtml(count) + '</p>' +
+          '<a class="shelf__all" href="' + escapeHtml(collHref(id)) + '" data-slot-link="' + i + '">' +
+            '<span>' + escapeHtml(SH.all || '') + '</span><span class="shelf__all-icon" aria-hidden="true">' + ARROW_SVG + '</span></a>' +
+          '<button class="shelf__close" type="button" data-shelf-close aria-label="' + escapeHtml(SH.close || '') + '">' +
+            '<span class="unbox__x" aria-hidden="true"></span></button>' +
+        '</div>' +
+        // data-lenis-prevent: ряд листается сам, плавная прокрутка страницы его не трогает
+        '<ul class="products shelf__list" data-lenis-prevent>' + productCards(own, SH.slots || 4) + '</ul>';
+    }
+    function fillShelf(i) {
+      shelfBody.innerHTML = shelfHtml(i);
+      // ячейки выезжают по очереди (задержка — в CSS по --i)
+      $$('.shelf__list > li', shelfBody).forEach(function (li, k) { li.style.setProperty('--i', k); });
+      shelf.style.setProperty('--glow', GLOW[i % GLOW.length]);
+      edgeState();
+    }
+    // Вещей больше, чем помещается: правый край ряда мягко тает (пока не долистали)
+    function edgeState() {
+      var list = $('.shelf__list', shelfBody);
+      if (!list) return;
+      var more = list.scrollWidth > list.clientWidth + 2;
+      list.classList.toggle('is-scroll', more);
+      list.classList.toggle('is-end', more && list.scrollLeft + list.clientWidth >= list.scrollWidth - 4);
+    }
+    function markSlots() {
+      [slotsEl, rows].forEach(function (list) {
+        list.forEach(function (el, n) {
+          el.classList.toggle('is-picked', shelfOpen && n === selected);
+          el.setAttribute('aria-expanded', String(shelfOpen && n === selected));
+        });
+      });
+    }
+    // Свободное место над полкой — туда сцена ставит коробку
+    function sendArea(instant) {
+      if (!scene() || !scene().shelf) return;
+      var header = $('.header');
+      var top = header ? header.getBoundingClientRect().bottom : 0;
+      scene().shelf({ top: top + 12, bottom: window.innerHeight - shelf.offsetHeight - 14 }, instant);
+    }
+    // Сцена запускается после ui.js — при восстановлении ждём её
+    function whenScene(fn, n) {
+      n = n || 0;
+      if (scene() && scene().ready) fn();
+      else if (n < 90) requestAnimationFrame(function () { whenScene(fn, n + 1); });
+    }
+
+    function openShelf(i, instant) {
+      if (!shelf || !isOpen || !(i >= 0 && i < ids.length)) return;
+      if (shelfOpen && i === selected) { highlight(i); return; }
+      var first = !shelfOpen;
+      selected = i;
+      shelfOpen = true;
+      highlight(i);
+      markSlots();
+      clearTimeout(swapTimer);
+      if (first) {
+        shelfBody.classList.remove('is-swap');
+        fillShelf(i);
+        root.classList.add('is-shelf');
+        shelf.setAttribute('aria-hidden', 'false');
+        // сцена могла ещё не запуститься (возврат назад) — подсветку повторяем ей отдельно
+        whenScene(function () {
+          if (!shelfOpen) return;
+          sendArea(instant);
+          if (scene().highlight) scene().highlight(selected);
+        });
+      } else {
+        // другое отделение: старые ячейки тают, новые выезжают
+        shelfBody.classList.add('is-swap');
+        swapTimer = setTimeout(function () {
+          fillShelf(selected);
+          shelfBody.classList.remove('is-swap');
+        }, reduced ? 0 : 200);
+      }
+    }
+    function closeShelf(instant) {
+      if (!shelfOpen) return;
+      shelfOpen = false;
+      selected = -1;
+      clearTimeout(swapTimer);
+      root.classList.remove('is-shelf');
+      shelf.setAttribute('aria-hidden', 'true');
+      markSlots();
+      highlight(-1);
+      if (scene() && scene().shelf) scene().shelf(null, instant);
+    }
+    if (shelf) {
+      shelf.addEventListener('click', function (e) {
+        if (e.target.closest('[data-shelf-close]')) closeShelf();
+        // «Вся подборка»: полка уезжает, камера «ныряет» в отделение (переход — в initTransitions)
+        else if (e.target.closest('.shelf__all')) closeShelf();
+      });
+      // Колесо мыши листает ряд вещей вбок (вертикальная прокрутка страницы в распаковке выключена)
+      shelfBody.addEventListener('wheel', function (e) {
+        var list = e.target.closest && e.target.closest('.shelf__list');
+        if (!list || list.scrollWidth <= list.clientWidth + 2 || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+        e.preventDefault();
+        list.scrollBy({ left: e.deltaY * (e.deltaMode === 1 ? 40 : 1.4), behavior: reduced ? 'auto' : 'smooth' });
+      }, { passive: false });
+      shelfBody.addEventListener('scroll', edgeState, true);   // scroll не всплывает — ловим на погружении
+      // Поменялся размер окна — коробка заново встаёт над полкой
+      window.addEventListener('resize', function () {
+        if (!shelfOpen) return;
+        cancelAnimationFrame(areaRaf);
+        areaRaf = requestAnimationFrame(function () { edgeState(); sendArea(true); });
+      });
+    }
 
     function open(viaKeyboard) {
       if (isOpen) return;
@@ -829,7 +981,7 @@
       // Текст: сначала общий («Загляните внутрь»), пока раскрываются стенки
       clearTimeout(writeTimer);
       if (info) info.innerHTML = '';
-      shown = null; layerEl = null; armed = -1;
+      shown = null; layerEl = null;
       writeTimer = setTimeout(function () {
         fontReady.then(function () { if (isOpen && shown === null) show(-1); });
       }, reduced ? 0 : 650);
@@ -847,8 +999,8 @@
       clearTimeout(readyTimer);
       clearTimeout(writeTimer);
       clearTimeout(showTimer);
+      closeShelf();
       highlight(-1);
-      armed = -1;
       root.classList.remove('is-unboxed', 'is-unboxed-ready');
       panel.setAttribute('aria-hidden', 'true');
       if (meta) meta.setAttribute('content', metaLight);
@@ -860,7 +1012,11 @@
     unboxApi = { open: open, close: close };
 
     $$('[data-unbox-close]').forEach(function (b) { b.addEventListener('click', function () { close(); }); });
-    doc.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen) close(); });
+    // Esc: сначала закрывает полку, потом — коробку
+    doc.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || !isOpen) return;
+      if (shelfOpen) closeShelf(); else close();
+    });
 
     // Рамка коробки на экране (по ссылкам над отделениями, с запасом под стенки)
     function overBox(x, y) {
@@ -874,12 +1030,15 @@
       var px = (x1 - x0) * 0.35, py = (y1 - y0) * 0.35;
       return x > x0 - px && x < x1 + px && y > y0 - py && y < y1 + py;
     }
-    // Клик по тёмному фону — собрать коробку; касание мимо отделений — снять подсветку
+    // Клик по тёмному фону: открыта полка — закрыть её, иначе собрать коробку.
+    // Касание мимо отделений при закрытой полке только снимает подсветку
     doc.addEventListener('click', function (e) {
       if (!isOpen || !root.classList.contains('is-unboxed-ready')) return;
-      if (e.target.closest('a, button, .unbox__inner > *, [data-slot], .header')) return;
-      if (lastPointer !== 'mouse') { armed = -1; highlight(-1); return; }
-      if (overBox(e.clientX, e.clientY)) return;
+      if (e.target.closest('a, button, .unbox__inner > *, [data-slot], .header, .shelf')) return;
+      var mouse = lastPointer === 'mouse';
+      if (mouse && overBox(e.clientX, e.clientY)) return;
+      if (shelfOpen) { closeShelf(); return; }
+      if (!mouse) { highlight(-1); return; }
       close();
     });
   }

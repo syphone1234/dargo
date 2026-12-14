@@ -21,8 +21,8 @@
    отделение — подсветка снизу, как у машины: отделение проявляется,
    приподнимается и «парит» над неоновым дном, по краям открывается
    светящаяся щель, цветной свет ложится на перегородки и раскрытые стенки.
-   Над каждым отделением scene.js ставит ссылку [data-slot] — клик ведёт
-   на страницу подборки.
+   Над каждым отделением scene.js ставит кнопку [data-slot] — клик открывает
+   снизу полку с вещами (ui.js), а коробка поднимается над ней (api.shelf).
 
    Оптимизация:
    • ~25 вызовов отрисовки; нет теней в реальном времени — тени «нарисованы»;
@@ -42,6 +42,8 @@
      .setHover(bool)    — курсор над коробкой (крышка приподнимается, свет изнутри)
      .unbox(bool)       — распаковать / собрать коробку (возвращает длительность, с)
      .highlight(i)      — подсветить отделение i (−1 — ни одного)
+     .shelf(area, inst) — снизу открылась полка с вещами: коробка встаёт в свободную
+                          область над ней (area = {top, bottom} в пикселях окна; null — закрыть)
      .dive(i)           — камера «ныряет» в отделение i (переход на страницу подборки)
      .slotPoint(i)      — центр отделения на экране (откуда раскрывается шторка)
      .screenPoint()     — координаты коробки на экране
@@ -72,7 +74,8 @@
     lift: 0,       // подъём коробки («поехала к получателю»)
     scale: 1,      // дополнительный масштаб
     zoom: 0,       // 0…1 камера «влетает» в коробку / в отделение (переход)
-    unbox: 0       // 0…1 распаковка: крышка улетает, стенки раскладываются
+    unbox: 0,      // 0…1 распаковка: крышка улетает, стенки раскладываются
+    shelf: 0       // 0…1 снизу открыта полка с вещами: коробка поднимается и уменьшается
   };
 
   // Вернулись назад на главную, где коробка была распакована (класс ставит
@@ -958,7 +961,12 @@
      Раскладка под экран
      ------------------------------------------------------------------------ */
   // base* — коробка в обычном виде; un* — распакованная, в центре тёмной сцены
-  var view = { w: 1, h: 1, baseX: 0, baseY: 0, baseS: 1, unX: 0, unY: 0, unS: 1 };
+  var view = { w: 1, h: 1, baseX: 0, baseY: 0, baseS: 1, unX: 0, unY: 0, unS: 1, shX: 0, shY: 0, shS: 1 };
+  // Свободная область над полкой с вещами (пиксели окна) — её присылает ui.js
+  var shelfArea = null;
+  // Размер раскрытой коробки на экране в единицах масштаба: высота с «лепестками»
+  // и насколько её видимый центр ниже точки stage (наклон к зрителю)
+  var BOX_H = 3.15, BOX_C = 0.54;
   var TILT_UN = 0.62;   // наклон распакованной коробки к зрителю: отделения видно сверху
   // Область экрана, где реально рисуется 3D (в CSS-пикселях).
   // Камера смотрит на весь экран, но холст покрывает только эту часть
@@ -1013,12 +1021,25 @@
       view.unX = Math.max(view.w * 0.06, -view.w * 0.14 + view.unS * 2.0);
       view.unY = view.h * 0.05;
     }
+    layoutShelf();
     hitFrame = 0;
     if (!running) { update(0); render(); }
   }
 
+  // Полка с вещами снизу: коробка уменьшается ровно настолько, чтобы целиком
+  // поместиться между шапкой и полкой, и встаёт посередине этой области
+  function layoutShelf() {
+    view.shX = view.unX; view.shY = view.unY; view.shS = view.unS;
+    if (!shelfArea) return;
+    var hp = window.innerHeight;
+    var wpp = view.h / hp;                                  // мировых единиц в пикселе
+    var top = shelfArea.top, bottom = Math.max(top + 60, shelfArea.bottom);
+    view.shS = Math.min(view.unS, (bottom - top) * wpp / BOX_H);
+    view.shY = (hp / 2 - (top + bottom) / 2) * wpp + view.shS * BOX_C;
+  }
+
   /* ------------------------------------------------------------------------
-     Невидимые ссылки над 3D: [data-box-hit] над коробкой, [data-slot] над отделениями
+     Невидимые ссылки над 3D: [data-box-hit] над коробкой, кнопки [data-slot] над отделениями
      ------------------------------------------------------------------------ */
   var corner = new THREE.Vector3();
   var rect = { x0: 0, y0: 0, x1: 0, y1: 0 };
@@ -1087,6 +1108,7 @@
   var tmpColor = new THREE.Color();
   var boxTop = new THREE.Vector3();
   var zoomLocal = new THREE.Vector3(0, G.H + 0.2, 0);   // куда «влетает» камера
+  var shelfPrev = 0;
   var camTarget = new THREE.Vector3();
   var lookTarget = new THREE.Vector3();
 
@@ -1196,8 +1218,14 @@
     var follow = 1 - uPose * 0.65;   // в раскрытом виде коробка меньше «гуляет» за курсором
 
     // Раскладка: при распаковке коробка плавно выезжает в центр тёмной сцены и растёт
-    stage.position.set(view.baseX + (view.unX - view.baseX) * uPose, view.baseY + (view.unY - view.baseY) * uPose, 0);
-    stage.scale.setScalar((view.baseS + (view.unS - view.baseS) * uPose) * S.scale * (1 + hover * 0.035));
+    // (открыта полка с вещами — коробка поднимается над ней и чуть уменьшается)
+    var sh = params.shelf;
+    var unX = view.unX + (view.shX - view.unX) * sh;
+    var unY = view.unY + (view.shY - view.unY) * sh;
+    var unS = view.unS + (view.shS - view.unS) * sh;
+    if (sh !== shelfPrev) { activity += 1; shelfPrev = sh; hitFrame = 0; }
+    stage.position.set(view.baseX + (unX - view.baseX) * uPose, view.baseY + (unY - view.baseY) * uPose, 0);
+    stage.scale.setScalar((view.baseS + (unS - view.baseS) * uPose) * S.scale * (1 + hover * 0.035));
 
     // Появление: коробка поднимается и разворачивается
     giftSpin.scale.setScalar(0.55 + intro * 0.45);
@@ -1375,7 +1403,7 @@
     }
 
     // Невидимые ссылки — раз в несколько кадров (дёшево: по 8 точек)
-    if (hitFrame++ % 4 === 0) {
+    if (hitFrame++ % 4 === 0 || (sh > 0 && sh < 1)) {
       if (hitEl && u < 0.01) positionHit();
       if (u > 0.5) positionSlots();
     }
@@ -1442,6 +1470,24 @@
 
   api.highlight = function (i) { highlighted = (i == null) ? -1 : i; };
 
+  // Полка с вещами снизу (ui.js → initBox). area — свободная область над полкой
+  // {top, bottom} в пикселях окна; null — полка закрылась, коробка возвращается.
+  // instant — без анимации (вернулись назад к открытой полке)
+  api.shelf = function (area, instant) {
+    if (area) { shelfArea = area; layoutShelf(); }
+    var to = area ? 1 : 0;
+    if (window.gsap) gsap.killTweensOf(params, 'shelf');
+    if (instant || !window.gsap || reduced) {
+      params.shelf = smooth.shelf = to;
+    } else {
+      // открытие — быстрое и мягкое в конце (как выезд полки в CSS), закрытие — ровное
+      gsap.to(params, area
+        ? { shelf: 1, duration: 1.15, ease: 'power3.out' }
+        : { shelf: 0, duration: 0.8, ease: 'power2.inOut' });
+    }
+    start();
+  };
+
   // Камера «ныряет» в отделение i. Возвращает задержку (с) до начала шторки.
   api.dive = function (i) {
     if (diving || !SLOTS[i]) return 0;
@@ -1487,7 +1533,7 @@
     hoverTarget = 0;
     zoomLocal.set(0, G.H + 0.2, 0);
     if (window.gsap) gsap.killTweensOf(params);
-    params.zoom = 0; params.lidOpen = 0; params.glow = 0; params.intro = 1; params.unbox = 0;
+    params.zoom = 0; params.lidOpen = 0; params.glow = 0; params.intro = 1; params.unbox = 0; params.shelf = 0;
     for (var k in params) smooth[k] = params[k];
     resize();
     start();
