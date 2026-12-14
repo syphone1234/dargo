@@ -5,7 +5,8 @@
    • scene.js   — главная: коробка с распаковкой и историей при прокрутке;
    • fitting.js — упаковка: 3D-примерочная, коробку можно крутить и красить.
    Чтобы не дублировать код, общие детали живут здесь:
-   • размеры коробки (dims);
+   • размеры коробки (dims) и размеры коробок других форм (formDims):
+     прямоугольная, круглая «шляпная», шестигранная — для премиальной упаковки;
    • помощники геометрии: скруглённый блок, U-профиль ленты, лента вдоль кривой,
      склейка геометрий в одну (меньше вызовов отрисовки);
    • процедурные текстуры: верх крышки со скошенными швами (сама бумага однотонная),
@@ -16,7 +17,9 @@
 
    Использование:
      var K = DargoKit(THREE, renderer, { top: 2048, segs: 72, box: '#2A211C', ribbon: '#1F2A55' });
-     var lid = K.buildLid();            // { group, mesh, ribbon }
+     var lid = K.buildLid();            // { group, mesh, ribbon, top, dispose }
+     var dm = DargoKit.formDims({ form: 'round', w: 2.4, h: 1.15 });
+     var round = K.buildLid(dm);        // крышка другой формы (свой верх и своя текстура)
      scene.environment = K.buildEnvironment();
      K.refreshText();                   // после загрузки шрифтов — перерисовать надписи
    ========================================================================== */
@@ -40,9 +43,44 @@
     };
   }
 
+  /* Размеры коробки другой формы (премиальная упаковка, js/fitting.js).
+     shape — из data.js → packaging.shapes: { form: 'rect' | 'round' | 'hex', w, d, h }.
+     Крышка, табличка и лента подстраиваются под размер: табличка слева,
+     лента с бантом справа — как у классической коробки (для неё числа совпадают с dims). */
+  function formDims(shape) {
+    var g = dims();
+    var form = shape.form === 'round' || shape.form === 'hex' ? shape.form : 'rect';
+    g.form = form;
+    g.W = shape.w || g.W;
+    // круглая — круг; шестигранная — правильный шестиугольник (грани спереди и сзади)
+    g.D = form === 'round' ? g.W : form === 'hex' ? g.W * Math.sqrt(3) / 2 : (shape.d || g.D);
+    g.H = shape.h || g.H;
+    g.LW = g.W + 0.1;
+    g.LD = g.D + 0.1;
+    g.LH = Math.min(0.36, Math.max(0.22, 0.3 + (g.H - 0.8) * 0.12));   // выше коробка — выше крышка
+    g.overlap = g.LH * 2 / 3;
+    // Лента: у прямоугольной — ближе к правому краю, у круглой — ближе к центру,
+    // у шестигранной — в пределах передней грани (иначе легла бы на скос)
+    g.RX = form === 'round' ? g.LW * 0.24 : form === 'hex' ? g.LW / 4 - 0.17 : g.LW / 2 - 0.44;
+    var k = form === 'rect' ? Math.min(1, Math.min(g.LW, g.LD) / 2.4) : 0.85 * Math.min(1, g.LW / 2.6);
+    g.PW = 1.16 * k;                  // табличка — те же пропорции, меньше на маленькой крышке
+    g.PD = 0.76 * k;
+    g.PX = g.RX - 0.5 - g.PW / 2;     // табличка левее банта, бант её не закрывает
+    return g;
+  }
+
+  // Половина глубины контура (w×d) на расстоянии x от центра: где передняя стенка
+  function halfDepthAt(form, w, d, x) {
+    var ax = Math.abs(x);
+    if (form === 'round') { var u = Math.min(1, 2 * ax / w); return (d / 2) * Math.sqrt(1 - u * u); }
+    if (form === 'hex') return ax <= w / 4 ? d / 2 : Math.max(0, (d / 2) * (w / 2 - ax) / (w / 4));
+    return d / 2;
+  }
+
   function DargoKit(THREE, renderer, opts) {
     opts = opts || {};
     var G = opts.dims || dims();
+    var G0 = G;                           // основная коробка (крышки других форм — buildLid(dm))
     var topSize = opts.top || 2048;       // текстура верха крышки (крупная — без пикселей)
     var segs = opts.segs || 72;           // сегменты лент банта
     var plateText = opts.plateText || 'ДАРГО';
@@ -73,7 +111,10 @@
 
     // Блок w×d×h со скруглёнными в плане углами и фаской; низ на y=0
     function roundedBlock(w, d, h, r, bevel) {
-      var shape = roundedRect(new THREE.Shape(), w - bevel * 2, d - bevel * 2, Math.max(0.006, r - bevel));
+      return extrudeBlock(roundedRect(new THREE.Shape(), w - bevel * 2, d - bevel * 2, Math.max(0.006, r - bevel)), h, bevel);
+    }
+    // Плоский контур (Shape), выдавленный вверх на h с фаской по рёбрам
+    function extrudeBlock(shape, h, bevel) {
       var geo = new THREE.ExtrudeGeometry(shape, {
         depth: h - bevel * 2,
         bevelEnabled: true,
@@ -85,6 +126,64 @@
       geo.rotateX(-Math.PI / 2);   // выдавливание по Z → по Y
       geo.translate(0, bevel, 0);
       return geo;
+    }
+
+    /* Формы коробки в плане (премиальная упаковка).
+       formPath рисует контур одной и той же командой и в THREE.Shape, и «пером»
+       по canvas (canvasPen) — поэтому крышка, её верх и рисунок на верхе совпадают. */
+    function hexPoints(w, d) {
+      return [[w / 2, 0], [w / 4, d / 2], [-w / 4, d / 2], [-w / 2, 0], [-w / 4, -d / 2], [w / 4, -d / 2]];
+    }
+    // Многоугольник со скруглёнными углами (радиус r)
+    function roundedPoly(path, pts, r) {
+      var n = pts.length;
+      for (var i = 0; i < n; i++) {
+        var p = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+        var ux = a[0] - p[0], uy = a[1] - p[1], ul = Math.hypot(ux, uy);
+        var vx = b[0] - p[0], vy = b[1] - p[1], vl = Math.hypot(vx, vy);
+        var ang = Math.acos((ux * vx + uy * vy) / (ul * vl));
+        var t = Math.min(r / Math.tan(ang / 2), ul / 2, vl / 2);
+        var x1 = p[0] + ux / ul * t, y1 = p[1] + uy / ul * t;
+        if (i === 0) path.moveTo(x1, y1); else path.lineTo(x1, y1);
+        path.quadraticCurveTo(p[0], p[1], p[0] + vx / vl * t, p[1] + vy / vl * t);
+      }
+      path.closePath();
+      return path;
+    }
+    function formPath(path, form, w, d, r) {
+      if (form === 'round') { path.absellipse(0, 0, w / 2, d / 2, 0, Math.PI * 2, false, 0); return path; }
+      if (form === 'hex') return roundedPoly(path, hexPoints(w, d), r);
+      return roundedRect(path, w, d, r);
+    }
+    // «Перо» для canvas с тем же набором команд, что у THREE.Path
+    function canvasPen(g) {
+      return {
+        moveTo: function (x, y) { g.moveTo(x, y); },
+        lineTo: function (x, y) { g.lineTo(x, y); },
+        quadraticCurveTo: function (cx, cy, x, y) { g.quadraticCurveTo(cx, cy, x, y); },
+        absarc: function (x, y, r, a0, a1, cw) { g.arc(x, y, r, a0, a1, cw); },
+        absellipse: function (x, y, rx, ry, a0, a1, cw) { g.ellipse(x, y, rx, ry, 0, a0, a1, cw); },
+        closePath: function () { g.closePath(); }
+      };
+    }
+    // Блок любой формы. Круглый — телом вращения: стенка гладкая, без «граней»
+    function formBlock(form, w, d, h, r, bevel) {
+      if (form === 'round') return roundBlock(w / 2, h, bevel);
+      if (form === 'hex') return extrudeBlock(formPath(new THREE.Shape(), form, w - bevel * 2, d - bevel * 2, Math.max(0.006, r - bevel)), h, bevel);
+      return roundedBlock(w, d, h, r, bevel);
+    }
+    function roundBlock(rad, h, bevel) {
+      var pts = [new THREE.Vector2(0, 0)], n = 4, i, a;
+      for (i = 0; i <= n; i++) {          // нижнее скруглённое ребро
+        a = -Math.PI / 2 + (i / n) * Math.PI / 2;
+        pts.push(new THREE.Vector2(rad - bevel + Math.cos(a) * bevel, bevel + Math.sin(a) * bevel));
+      }
+      for (i = 0; i <= n; i++) {          // верхнее
+        a = (i / n) * Math.PI / 2;
+        pts.push(new THREE.Vector2(rad - bevel + Math.cos(a) * bevel, h - bevel + Math.sin(a) * bevel));
+      }
+      pts.push(new THREE.Vector2(0, h));
+      return new THREE.LatheGeometry(pts, 96);
     }
 
     // U-профиль ленты: охватывает две стороны и дно прямоугольника w×h (открыт сверху)
@@ -253,14 +352,15 @@
 
     // Верх крышки: ровная заливка (цвет даёт материал) + 4 скошенных шва от углов
     // к табличке + кромка. Никакой фактуры — поверхность гладкая и однотонная
-    function drawLidTop(g, w, h) {
-      var k = w / (G.LW - 0.07);             // пикселей в одной единице сцены
+    function drawLidTop(g, w, h, dm) {
+      dm = dm || G;
+      var k = w / (dm.LW - 0.07);             // пикселей в одной единице сцены
       var s = w / 2048;                      // масштаб толщины линий
       g.fillStyle = '#f1f1f1';
       g.fillRect(0, 0, w, h);
 
-      var cx = w / 2 + G.PX * k, cy = h / 2;   // центр таблички (смещён влево)
-      var pw = (G.PW / 2 + 0.035) * k, pd = (G.PD / 2 + 0.035) * k;   // углубление под табличку
+      var cx = w / 2 + dm.PX * k, cy = h / 2;   // центр таблички (смещён влево)
+      var pw = (dm.PW / 2 + 0.035) * k, pd = (dm.PD / 2 + 0.035) * k;   // углубление под табличку
       var m = 0.02 * k;                                               // отступ от края
 
       // Мягкая тень вокруг таблички (табличка «утоплена» в крышку)
@@ -292,6 +392,38 @@
       g.strokeStyle = 'rgba(0,0,0,0.35)';
       g.lineWidth = 2 * s;
       g.strokeRect(m + 4 * s, m + 4 * s, w - (m + 4 * s) * 2, h - (m + 4 * s) * 2);
+    }
+
+    // Верх крышки круглой и шестигранной коробки: без швов от углов —
+    // углубление под табличку, кромка по контуру и бороздка как у обода
+    function drawLidTopForm(g, w, h, dm) {
+      var k = w / (dm.LW - 0.07);
+      var s = w / 2048;
+      g.fillStyle = '#f1f1f1';
+      g.fillRect(0, 0, w, h);
+      var cx = w / 2 + dm.PX * k, cy = h / 2;
+      var pw = (dm.PW / 2 + 0.035) * k, pd = (dm.PD / 2 + 0.035) * k;
+      g.save();
+      g.shadowColor = 'rgba(0,0,0,0.55)';
+      g.shadowBlur = 16 * s;
+      g.strokeStyle = 'rgba(0,0,0,0.45)';
+      g.lineWidth = 5 * s;
+      g.strokeRect(cx - pw, cy - pd, pw * 2, pd * 2);
+      g.restore();
+      function ring(inset, style, width) {
+        g.save();
+        g.setTransform(k, 0, 0, k, w / 2, h / 2);     // дальше — в единицах сцены, от центра
+        g.beginPath();
+        formPath(canvasPen(g), dm.form, dm.LW - 0.07 - inset * 2, dm.LD - 0.07 - inset * 2, 0.03);
+        g.strokeStyle = style;
+        g.lineWidth = width / k;
+        g.stroke();
+        g.restore();
+      }
+      ring(0.02, 'rgba(255,255,255,0.2)', 2.4 * s);
+      ring(0.02 + 4 * s / k, 'rgba(0,0,0,0.35)', 2 * s);
+      ring(0.15, 'rgba(0,0,0,0.42)', 3.6 * s);       // бороздка
+      ring(0.15 + 3 * s / k, 'rgba(255,255,255,0.3)', 1.6 * s);
     }
 
     // Табличка: шампань с фактурой льна, двойная рамка и тиснёная надпись
@@ -462,13 +594,34 @@
        Начало координат — центр нижней кромки крышки. Вся лента и бант
        склеены в ОДНУ геометрию (один вызов отрисовки).
        ------------------------------------------------------------------------ */
-    function buildLid() {
+    function buildLid(dm) {
+      var G = dm || G0;            // размеры этой крышки (по умолчанию — основная коробка)
+      var form = G.form || 'rect';
       var lid = new THREE.Group();
 
-      var lidMesh = new THREE.Mesh(roundedBlock(G.LW, G.LD, G.LH, G.R + 0.02, 0.026), boxMat);
+      var lidMesh = new THREE.Mesh(formBlock(form, G.LW, G.LD, G.LH, G.R + 0.02, 0.026), boxMat);
       lid.add(lidMesh);
 
-      var lidTop = new THREE.Mesh(new THREE.PlaneGeometry(G.LW - 0.07, G.LD - 0.07), lidTopMat);
+      // Верх крышки. У коробки другой формы — своя текстура (свои швы и контур)
+      var topMat = lidTopMat, ownTex = null;
+      if (G !== G0) {
+        ownTex = textTexture(topSize, Math.round(topSize * (G.LD - 0.07) / (G.LW - 0.07)), function (g, w, h) {
+          if (form === 'rect') drawLidTop(g, w, h, G); else drawLidTopForm(g, w, h, G);
+        });
+        topMat = lidTopMat.clone();
+        topMat.map = ownTex;
+        topMat.bumpMap = ownTex;
+      }
+      var topGeo;
+      if (form === 'rect') topGeo = new THREE.PlaneGeometry(G.LW - 0.07, G.LD - 0.07);
+      else {
+        var tw = G.LW - 0.07, td = G.LD - 0.07;
+        topGeo = new THREE.ShapeGeometry(formPath(new THREE.Shape(), form, tw, td, 0.035), form === 'round' ? 48 : 12);
+        // Развёртка — по описанному прямоугольнику, как у плоскости: текстура ложится так же
+        var tp = topGeo.attributes.position, tuv = topGeo.attributes.uv;
+        for (var ti = 0; ti < tp.count; ti++) tuv.setXY(ti, tp.getX(ti) / tw + 0.5, tp.getY(ti) / td + 0.5);
+      }
+      var lidTop = new THREE.Mesh(topGeo, topMat);
       lidTop.rotation.x = -Math.PI / 2;
       lidTop.position.y = G.LH + 0.0015;
       lid.add(lidTop);
@@ -504,11 +657,21 @@
       var ribbonParts = [];
 
       // Лента спереди назад через всю крышку (перевёрнутая буква U: верх + бока)
-      var band = uRibbon(G.LD, G.LH, G.RT, 0.026, G.RW);
+      var halfL = halfDepthAt(form, G.LW, G.LD, G.RX);
+      var band = uRibbon(halfL * 2, G.LH, G.RT, 0.026, G.RW);
       band.rotateZ(Math.PI);
       band.translate(0, G.LH, 0);
       band.rotateY(Math.PI / 2);
       band.translate(G.RX, 0, 0);
+      // Круглая крышка: бока ленты повторяют изгиб стенки
+      if (form === 'round') {
+        var bp = band.attributes.position;
+        for (var bi = 0; bi < bp.count; bi++) {
+          var bz = bp.getZ(bi);
+          if (Math.abs(bz) > halfL - 0.03) bp.setZ(bi, bz + Math.sign(bz) * (halfDepthAt(form, G.LW, G.LD, bp.getX(bi)) - halfL));
+        }
+        band.computeVertexNormals();
+      }
       ribbonParts.push(band);
 
       // Петля банта: «лепесток» в плоскости XY, ширина ленты — по Z
@@ -550,8 +713,19 @@
       [Math.PI / 2 - 0.34, Math.PI / 2 + 0.4].forEach(function (a, n) {
         var dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
         var side = new THREE.Vector3(-dir.z, 0, dir.x);
-        var ex = dir.x > 0 ? (G.LW / 2 - G.RX) / dir.x : (G.LW / 2 + G.RX) / -dir.x;
-        var edge = Math.min(ex, (G.LD / 2 - BOW_Z) / dir.z);
+        var edge;
+        if (form === 'rect') {
+          var ex = dir.x > 0 ? (G.LW / 2 - G.RX) / dir.x : (G.LW / 2 + G.RX) / -dir.x;
+          edge = Math.min(ex, (G.LD / 2 - BOW_Z) / dir.z);
+        } else {
+          // До края крышки любой формы — делением пополам
+          var lo = 0, hi = 3;
+          for (var it = 0; it < 24; it++) {
+            var mid = (lo + hi) / 2, mx = G.RX + dir.x * mid, mz = BOW_Z + dir.z * mid;
+            if (Math.abs(mx) < G.LW / 2 && Math.abs(mz) <= halfDepthAt(form, G.LW, G.LD, mx)) lo = mid; else hi = mid;
+          }
+          edge = lo;
+        }
         var w = n ? -1 : 1;
         function pt(r, y, s) {
           return dir.clone().multiplyScalar(r).add(new THREE.Vector3(G.RX, BOW_Y + y, BOW_Z)).addScaledVector(side, s);
@@ -577,7 +751,14 @@
       ribbonParts.forEach(function (g) { g.dispose(); });
       petalGeo.dispose();
 
-      return { group: lid, mesh: lidMesh, ribbon: lidRibbon };
+      // Освободить память видеокарты (геометрия и собственная текстура этой крышки)
+      function dispose() {
+        lid.traverse(function (o) { if (o.geometry) o.geometry.dispose(); });
+        bowShadow.material.dispose();
+        if (ownTex) { ownTex.dispose(); topMat.dispose(); }
+      }
+
+      return { group: lid, mesh: lidMesh, ribbon: lidRibbon, top: topMat, dispose: dispose };
     }
 
     // Надписи (табличка, тиснение) перерисовываем, когда загрузятся шрифты
@@ -597,6 +778,9 @@
       // геометрия
       roundedRect: roundedRect,
       roundedBlock: roundedBlock,
+      formBlock: formBlock,
+      formPath: formPath,
+      halfDepthAt: halfDepthAt,
       uRibbon: uRibbon,
       ribbonStrip: ribbonStrip,
       tint: tint,
@@ -620,5 +804,7 @@
   }
 
   DargoKit.dims = dims;
+  DargoKit.formDims = formDims;
+  DargoKit.halfDepthAt = halfDepthAt;
   window.DargoKit = DargoKit;
 })();

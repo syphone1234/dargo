@@ -151,6 +151,67 @@
 .card4__title { font-family: var(--font-display); font-weight: 400; font-size: 1.3rem; line-height: 1.2; letter-spacing: -.015em; }
 .card4 p { color: var(--ink-80); }
 
+/* ---------- Упаковка: цены двух вариантов на первом экране ---------- */
+.price-duo { display: grid; gap: 10px; min-width: min(100%, 300px); }
+.price-duo__item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 20px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--ink-12);
+}
+.price-duo__item span { font-weight: 600; color: var(--ink-60); }
+.price-duo__item b {
+  font-family: var(--font-display); font-weight: 400;
+  font-size: clamp(1.5rem, 4.4vw, 2.3rem); line-height: 1; letter-spacing: -.03em;
+  color: var(--sage-deep);
+}
+.price-duo__item--premium b { color: var(--terracotta); }
+
+/* ---------- Два варианта: базовая (светлая карточка) и премиальная (тёмная) ---------- */
+.tiers { display: grid; gap: 18px; }
+.tier {
+  --box: #1C1613; --ribbon: #2B3A73;
+  display: grid; gap: 22px; align-content: start;
+  padding: clamp(24px, 3.6vw, 44px);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-card), inset 0 0 0 1px var(--ink-06);
+}
+.tier--premium {
+  --box: #E8D8BE; --ribbon: #B8925A;      /* значки форм — шампань с золотой лентой */
+  color: var(--cream);
+  background:
+    radial-gradient(70% 60% at 100% 0%, rgba(216, 181, 122, .22), transparent 65%),
+    linear-gradient(160deg, #3A2A22, var(--espresso));
+}
+.tier__top { display: grid; gap: 10px; }
+.tier__note {
+  justify-self: start;
+  padding: 6px 12px; border-radius: var(--r-pill);
+  font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+  background: var(--ink-06); color: var(--ink-60);
+}
+.tier--premium .tier__note { background: rgba(216, 181, 122, .16); color: var(--gold-light); }
+.tier__name { font-family: var(--font-display); font-weight: 400; font-size: var(--fs-h3); line-height: 1.15; letter-spacing: -.02em; }
+.tier__name small { font-family: var(--font-text); font-size: .95rem; font-weight: 600; letter-spacing: 0; color: var(--ink-60); }
+.tier--premium .tier__name small { color: var(--cream-60); }
+.tier__price { font-family: var(--font-display); font-size: clamp(2.2rem, 6vw, 3.4rem); line-height: 1; letter-spacing: -.03em; color: var(--sage-deep); }
+.tier--premium .tier__price { color: var(--champagne); }
+.tier__text { color: var(--ink-80); }
+.tier--premium .tier__text { color: var(--cream-80); }
+/* Значки форм: у базовой — одна, у премиальной — все */
+.tier__shapes { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px clamp(8px, 1.6vw, 18px); min-height: 56px; }
+.tier__shapes .pk-box--icon { width: auto; height: clamp(40px, 10vw, 56px); margin: 0; }
+.tier__list { display: grid; gap: 10px; }
+.tier__list li { position: relative; padding-left: 28px; color: var(--ink-80); }
+.tier__list li::before {      /* галочка */
+  content: ''; position: absolute; left: 3px; top: .42em;
+  width: 12px; height: 6px;
+  border-left: 2px solid var(--sage-deep); border-bottom: 2px solid var(--sage-deep);
+  transform: rotate(-45deg);
+}
+.tier--premium .tier__list li { color: var(--cream-80); }
+.tier--premium .tier__list li::before { border-color: var(--gold-light); }
+.tier__btn { justify-self: start; margin-top: 4px; }
+
 /* «Примерочная» в матовой студии.
    Фон: тёплая матовая «бумага» + мягкие пятна цвета выбранной коробки и ленты
    (цвет плавно меняется) + статичное зерно. Без размытия (filter / backdrop-filter):
@@ -163,6 +224,7 @@
   margin: 0 clamp(8px, 1.5vw, 20px);
   border-radius: var(--r-xl);
   background: radial-gradient(120% 90% at 30% 20%, #EFE6DB, #DDD0C1 70%, #D3C4B3);
+  scroll-margin-top: 12px;     /* «Примерить …» в карточках варианта прокручивает сюда */
 }
 .studio__bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; border-radius: inherit; }
 .studio__blob {
@@ -200,6 +262,9 @@
 .has-fitting .fitting__canvas { animation: fit-in .6s var(--ease-out) both; }
 @keyframes fit-in { from { opacity: 0; } }
 .has-fitting .fitting .pk-box { display: none; }   /* 3D работает — рисунок не нужен */
+/* Рисунок коробки без 3D: любой формы целиком в окне; новая форма — плавно */
+.fitting .pk-box { max-height: 100%; animation: pk-in .6s var(--ease-out-4) both; }
+@keyframes pk-in { from { opacity: 0; transform: scale(.86) translateY(14px); } }
 
 .fitting__hint {
   display: none;
@@ -226,6 +291,7 @@
 .pk-box .f-shade-lid-l { fill: rgba(0, 0, 0, .1); }
 .pk-box .f-shade-lid-r { fill: rgba(0, 0, 0, .26); }
 .pk-box .f-shade-bow { fill: rgba(0, 0, 0, .25); }
+.pk-box .f-shade { fill: #000; }   /* тень грани: прозрачность — в fill-opacity */
 .pk-box .f-light { fill: rgba(255, 255, 255, .08); }
 .pk-box .f-seam { fill: none; stroke: rgba(0, 0, 0, .35); stroke-width: 1.6; }
 .pk-box .f-plate { fill: #D9C3A0; }
@@ -270,6 +336,90 @@
 .swatch:hover { transform: translateY(-2px); }
 .swatch[aria-checked="true"]::after { opacity: 1; transform: none; }
 .swatch[aria-checked="true"] .swatch__dot { inset: 5px; }
+/* Цвета только премиальной: у базовой скрыты, у премиальной появляются по очереди */
+.studio[data-tier="basic"] .swatch[data-premium] { display: none; }
+.studio[data-tier="premium"] .swatch[data-premium] { animation: swatch-in .6s var(--ease-out-4) both; animation-delay: calc(var(--i, 0) * 24ms); }
+@keyframes swatch-in { from { opacity: 0; transform: scale(.4); } }
+
+/* Переключатель варианта: бегунок плавно едет к выбранному */
+.tier-switch {
+  position: relative;
+  display: grid; grid-template-columns: 1fr 1fr;
+  padding: 5px;
+  border-radius: var(--r-pill);
+  background: rgba(43, 30, 23, .07);
+  box-shadow: inset 0 0 0 1px rgba(43, 30, 23, .06);
+}
+.tier-switch__btn {
+  position: relative; z-index: 1;
+  display: grid; justify-items: center; gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--r-pill);
+  font-weight: 700; line-height: 1.2; color: var(--ink-60);
+  transition: color .45s var(--ease-out);
+}
+.tier-switch__btn small { font-size: .78rem; font-weight: 600; opacity: .85; }
+.tier-switch__btn:hover { color: var(--ink); }
+.tier-switch__btn[aria-checked="true"] { color: var(--cream); }
+.studio[data-tier="premium"] .tier-switch__btn[aria-checked="true"] { color: var(--champagne); }
+.tier-switch__btn:focus-visible { outline: none; box-shadow: var(--focus); }
+.tier-switch__thumb {
+  position: absolute; z-index: 0; top: 5px; bottom: 5px; left: 5px;
+  width: calc(50% - 5px);
+  border-radius: var(--r-pill);
+  background: var(--espresso);
+  box-shadow: 0 12px 24px -14px rgba(43, 30, 23, .7);
+  transition: transform .6s var(--ease-out-4);
+}
+.studio[data-tier="premium"] .tier-switch__thumb { transform: translateX(100%); }
+
+/* Раскрывающиеся блоки: подсказка у базовой, формы у премиальной.
+   Закрытый блок не занимает места (минус отступ сетки) и не ловит фокус */
+.picker__fold {
+  display: grid; grid-template-rows: 0fr;
+  margin-top: -22px;
+  transition: grid-template-rows .6s var(--ease-out-4), margin-top .6s var(--ease-out-4);
+}
+.picker__fold.is-open { grid-template-rows: 1fr; margin-top: 0; }
+.picker__fold-in { min-height: 0; overflow: hidden; padding: 4px; margin: -4px; }
+.picker__fold:not(.is-open) .picker__fold-in { visibility: hidden; transition: visibility 0s .6s; }
+.picker__more {
+  padding: 14px 16px;
+  border-radius: var(--r-m);
+  background: rgba(255, 255, 255, .42);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .6);
+  font-size: .92rem; color: var(--ink-80);
+}
+.picker__more-btn {
+  font-weight: 700; color: var(--terracotta-deep);
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+}
+.picker__more-btn:hover { text-decoration-thickness: 2px; }
+
+/* Формы коробки: значки цвета выбранной коробки и ленты */
+.shapes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; max-width: 420px; }
+.shape {
+  display: grid; place-items: center;
+  aspect-ratio: 1.1;
+  padding: 8px 6px;
+  border-radius: var(--r-m);
+  background: rgba(255, 255, 255, .36);
+  box-shadow: inset 0 0 0 1px rgba(43, 30, 23, .08);
+  transition: transform .5s var(--ease-out), box-shadow .35s var(--ease-out), background-color .35s var(--ease-out);
+}
+.shape .pk-box--icon { width: 100%; height: 100%; margin: 0; }
+.shape:hover { transform: translateY(-2px); background: rgba(255, 255, 255, .55); }
+.shape[aria-checked="true"] { background: rgba(255, 255, 255, .78); box-shadow: inset 0 0 0 2px var(--espresso); }
+.studio[data-tier="premium"] .picker__fold.is-open .shape { animation: swatch-in .6s var(--ease-out-4) both; }
+.shape:nth-child(2) { animation-delay: 40ms !important; }
+.shape:nth-child(3) { animation-delay: 80ms !important; }
+.shape:nth-child(4) { animation-delay: 120ms !important; }
+.shape:nth-child(5) { animation-delay: 160ms !important; }
+.shapes__note { margin-top: 10px; font-size: .88rem; color: var(--ink-60); }
+
+/* Итог: вариант и цена упаковки */
+.picker__total { padding-top: 18px; border-top: 1px solid var(--ink-12); font-weight: 600; color: var(--ink-60); }
+.picker__total b { font-weight: 700; color: var(--ink); }
 
 /* ---------- Бизнесу ---------- */
 .stats { display: grid; gap: 14px; }
@@ -342,6 +492,7 @@
   .p-coll__media { max-width: 480px; justify-self: end; width: 100%; }
 
   .cards4 { grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .tiers { grid-template-columns: 1fr 1fr; gap: 22px; }
   .p-steps { grid-template-columns: repeat(3, 1fr); gap: 18px; }
   .p-steps--4 { grid-template-columns: repeat(4, 1fr); }
   .stats { grid-template-columns: repeat(3, 1fr); gap: 18px; }

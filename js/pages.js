@@ -3,7 +3,7 @@
      collections.html        — «Подборки»: каталог вещей (data.js → products);
                                пока товаров нет — пустые слоты
      collection.html?c=story — направление: идея подарка и вещи под неё
-     packaging.html          — упаковка: что входит, 3D-примерочная цветов, цена
+     packaging.html          — упаковка: базовая и премиальная, 3D-примерочная форм и цветов
      business.html           — для компаний: цифры, преимущества, форма заявки
      faq.html                — все вопросы и ответы
 
@@ -235,45 +235,70 @@
 
     /* ======================================================================
        УПАКОВКА: packaging.html
+       Два варианта: базовая (входит в заказ) и премиальная ручной работы.
        Примерочная: 3D-коробка (js/fitting.js) или её рисунок (SVG), если 3D
-       недоступно. Цвета — круглые образцы; выбор уходит в 3D событием
-       document → «dargo:pack».
+       недоступно. Вариант, форма и цвета уходят в 3D событием
+       document → «dargo:pack». У базовой — классическая форма и цвета
+       с пометкой basic, у премиальной — всё.
        ====================================================================== */
     if (U.page === 'packaging') {
       var K = D.packaging || {};
-      var price = D.prices ? U.formatPrice(D.prices.packaging) : '';
-      var box0 = (K.boxes || [])[0] || {}, rib0 = (K.ribbons || [])[0] || {};
+      var tiers = K.tiers || [];
+      var shapes = K.shapes || [];
+      var box0 = basicList(K.boxes || [])[0] || {}, rib0 = basicList(K.ribbons || [])[0] || {};
       main.innerHTML =
         hero({
           eyebrow: K.eyebrow, title: K.title, lead: K.lead,
-          aside: '<p class="price-tag"><span>' + esc(price) + '</span><small>' + rich(K.priceNote || '') + '</small></p>'
+          aside: '<ul class="price-duo">' + tiers.map(function (t) {
+            return '<li class="price-duo__item price-duo__item--' + esc(t.id) + '"><span>' + rich(t.name) + '</span><b>' + rich(t.price) + '</b></li>';
+          }).join('') + '</ul>'
         }) +
 
-        '<section class="section section--first" aria-labelledby="inc-title">' +
+        // Два варианта: базовая и премиальная
+        '<section class="section section--first" aria-labelledby="tiers-title">' +
           '<div class="container">' +
-            head(null, K.includesTitle, null, 'inc-title') +
-            '<ul class="cards4" data-stagger>' + (K.includes || []).map(function (c, i) {
-              return '<li class="card4"><span class="card4__num">' + pad2(i + 1) + '</span>' +
-                '<h3 class="card4__title">' + rich(c.title) + '</h3><p>' + rich(c.text) + '</p></li>';
-            }).join('') + '</ul>' +
+            head(null, K.tiersTitle, null, 'tiers-title') +
+            '<div class="tiers" data-stagger>' + tiers.map(function (t) {
+              var own = t.id === 'premium' ? shapes : shapes.slice(0, 1);
+              return '<article class="tier tier--' + esc(t.id) + '"' +
+                (t.id === 'premium' ? '' : ' style="--box:' + esc(box0.color || '#1C1613') + ';--ribbon:' + esc(rib0.color || '#2B3A73') + '"') + '>' +
+                '<div class="tier__top">' +
+                  '<p class="tier__note">' + rich(t.note || '') + '</p>' +
+                  '<h3 class="tier__name">' + rich(t.name) + (t.sub ? ' <small>' + rich(t.sub) + '</small>' : '') + '</h3>' +
+                  '<p class="tier__price">' + rich(t.price) + '</p>' +
+                  '<p class="tier__text">' + rich(t.text || '') + '</p>' +
+                '</div>' +
+                '<div class="tier__shapes" aria-hidden="true">' + own.map(function (sh) { return isoBox(sh, true); }).join('') + '</div>' +
+                '<ul class="tier__list">' + (t.features || []).map(function (f) { return '<li>' + rich(f) + '</li>'; }).join('') + '</ul>' +
+                '<a class="btn ' + (t.id === 'premium' ? 'btn--light' : 'btn--dark') + ' tier__btn" href="#fitting" data-tier-try="' + esc(t.id) + '">' +
+                  '<span class="btn__label">' + rich(t.cta || '') + '</span></a>' +
+              '</article>';
+            }).join('') + '</div>' +
           '</div>' +
         '</section>' +
 
         // Матовая «студия»: мягкие цветные пятна под выбранные цвета + зерно
-        '<section class="section studio" id="fitting" aria-labelledby="picker-title"' +
+        '<section class="section studio" id="fitting" data-tier="basic" aria-labelledby="picker-title"' +
           ' style="--box:' + esc(box0.color || '#1C1613') + ';--ribbon:' + esc(rib0.color || '#2B3A73') + '">' +
           '<div class="studio__bg" aria-hidden="true"><span class="studio__blob studio__blob--box"></span>' +
             '<span class="studio__blob studio__blob--ribbon"></span><span class="studio__blob studio__blob--light"></span></div>' +
           '<div class="container picker">' +
             '<div class="picker__stage" data-reveal>' +
-              '<div class="fitting" data-fitting>' + boxSvg() + '</div>' +
+              '<div class="fitting" data-fitting data-shape="' + esc(shapes[0] ? shapes[0].id : '') + '">' + (shapes[0] ? isoBox(shapes[0]) : '') + '</div>' +
               '<p class="fitting__hint" aria-hidden="true"><span class="fitting__hand"></span>' + rich(K.dragHint || '') + '</p>' +
-              '<p class="picker__caption" aria-live="polite"><span data-pick-name="box"></span> · <span data-pick-name="ribbon"></span></p>' +
+              '<p class="picker__caption" aria-live="polite"><span data-pick-name="shape"></span> · <span data-pick-name="box"></span> · <span data-pick-name="ribbon"></span></p>' +
             '</div>' +
             '<div class="picker__controls">' +
               head(K.pickerEyebrow, K.pickerTitle, K.pickerLead, 'picker-title') +
+              tierSwitch(K.tierLabel, tiers) +
+              // Базовая: подсказка про премиальную; премиальная: выбор формы
+              '<div class="picker__fold is-open" data-fold="basic"><div class="picker__fold-in">' +
+                '<p class="picker__more">' + rich(K.more || '') + ' <button type="button" class="picker__more-btn" data-tier-set="premium">' + rich(K.moreButton || '') + ' <span aria-hidden="true">→</span></button></p>' +
+              '</div></div>' +
+              '<div class="picker__fold" data-fold="premium"><div class="picker__fold-in">' + shapePicker(K.shapeLabel, shapes) + '</div></div>' +
               swatches('box', K.boxLabel, K.boxes || []) +
               swatches('ribbon', K.ribbonLabel, K.ribbons || []) +
+              '<p class="picker__total">' + rich(K.totalLabel || '') + ': <b data-pick-tier></b> · <b data-pick-price></b></p>' +
             '</div>' +
           '</div>' +
         '</section>' +
@@ -288,7 +313,7 @@
           '</div>' +
         '</section>';
 
-      initPicker();
+      initPicker(K, tiers, shapes);
       return;
     }
 
@@ -396,87 +421,327 @@
       });
     }
 
-    /* ---------- Упаковка: «примерочная» цветов ---------- */
+    /* ---------- Упаковка: варианты, формы и «примерочная» цветов ---------- */
+    // Цвета базовой упаковки (с пометкой basic); если пометок нет — все
+    function basicList(list) {
+      var b = list.filter(function (c) { return c.basic; });
+      return b.length ? b : list;
+    }
+
+    // Переключатель «Базовая / Премиальная» (радиогруппа с бегунком)
+    function tierSwitch(label, tiers) {
+      return '<div class="tier-switch" role="radiogroup" aria-label="' + esc(plain(label || '')) + '">' +
+        tiers.map(function (t, i) {
+          return '<button type="button" class="tier-switch__btn" role="radio" aria-checked="' + (i === 0) + '" tabindex="' + (i === 0 ? 0 : -1) + '"' +
+            ' data-tier="' + esc(t.id) + '"><span>' + rich(t.name) + '</span><small>' + rich(t.price) + '</small></button>';
+        }).join('') + '<span class="tier-switch__thumb" aria-hidden="true"></span></div>';
+    }
+
+    // Формы коробки: значки в изометрии, имя выбранной — в подписи
+    function shapePicker(label, shapes) {
+      return '<div class="swatches" role="radiogroup" aria-label="' + esc(plain(label || '')) + '">' +
+        '<p class="swatches__label">' + rich(label || '') + ' <b data-pick-name="shape"></b></p>' +
+        '<div class="shapes">' + shapes.map(function (sh, i) {
+          return '<button type="button" class="shape" role="radio" aria-checked="' + (i === 0) + '" tabindex="' + (i === 0 ? 0 : -1) + '"' +
+            ' aria-label="' + esc(plain(sh.name + (sh.note ? ' — ' + sh.note : ''))) + '" title="' + esc(plain(sh.name)) + '"' +
+            ' data-pick="shape" data-shape="' + esc(sh.id) + '" data-name="' + esc(plain(sh.name)) + '" data-note="' + esc(plain(sh.note || '')) + '">' +
+            isoBox(sh, true) + '</button>';
+        }).join('') + '</div>' +
+        '<p class="shapes__note" data-shape-note></p></div>';
+    }
+
+    // Образцы цвета. Сначала — цвета базовой упаковки, за ними — только премиальные
+    // (data-premium: у базовой они скрыты, у премиальной появляются по очереди)
     function swatches(kind, label, list) {
+      var basic = basicList(list);
+      var hasBasic = basic.length < list.length;
+      var ordered = basic.concat(list.filter(function (c) { return basic.indexOf(c) < 0; }));
+      var n = 0;
       return '<div class="swatches" role="radiogroup" aria-label="' + esc(plain(label || '')) + '">' +
         '<p class="swatches__label">' + rich(label || '') + ' <b data-pick-name="' + kind + '"></b></p>' +
-        '<div class="swatches__row">' + list.map(function (c, i) {
+        '<div class="swatches__row">' + ordered.map(function (c, i) {
+          var premium = hasBasic && basic.indexOf(c) < 0;
           return '<button type="button" class="swatch' + (c.metal ? ' swatch--metal' : '') + '" role="radio"' +
             ' aria-checked="' + (i === 0) + '" tabindex="' + (i === 0 ? 0 : -1) + '" aria-label="' + esc(c.name) + '" title="' + esc(c.name) + '"' +
             ' data-pick="' + kind + '" data-color="' + esc(c.color) + '" data-name="' + esc(c.name) + '"' + (c.metal ? ' data-metal="1"' : '') +
-            ' style="--c:' + esc(c.color) + '"><span class="swatch__dot" aria-hidden="true"></span></button>';
+            (premium ? ' data-premium' : '') +
+            ' style="--c:' + esc(c.color) + (premium ? ';--i:' + (n++) : '') + '"><span class="swatch__dot" aria-hidden="true"></span></button>';
         }).join('') + '</div></div>';
     }
 
-    function initPicker() {
+    function initPicker(K, tiers, shapes) {
       var studio = $('.studio', main);
       if (!studio) return;
-      // silent — без события для 3D (при первом показе 3D само берёт текущий выбор)
-      function set(kind, btn, silent) {
-        $$('[data-pick="' + kind + '"]', main).forEach(function (b) {
+      var host = $('[data-fitting]', studio);
+      var state = {
+        tier: tiers[0] ? tiers[0].id : 'basic',
+        shape: shapes[0] ? shapes[0].id : '',
+        premiumShape: shapes[0] ? shapes[0].id : '',   // последняя форма премиальной
+        basicPick: {}                                  // последний цвет базовой: { box, ribbon }
+      };
+
+      function send(detail) {
+        var ev;
+        try { ev = new CustomEvent('dargo:pack', { detail: detail }); }
+        catch (e) { ev = document.createEvent('CustomEvent'); ev.initCustomEvent('dargo:pack', false, false, detail); }
+        document.dispatchEvent(ev);
+      }
+      function checked(kind) { return $('[data-pick="' + kind + '"][aria-checked="true"]', studio); }
+      function radio(kind, btn) {
+        $$('[data-pick="' + kind + '"]', studio).forEach(function (b) {
           var on = b === btn;
           b.setAttribute('aria-checked', String(on));
           b.tabIndex = on ? 0 : -1;
         });
+      }
+      function names(kind, text) {
+        $$('[data-pick-name="' + kind + '"]', main).forEach(function (el) { el.textContent = text; });
+      }
+
+      // Цвет коробки или ленты. silent — без события для 3D
+      // (при первом показе 3D само берёт текущий выбор)
+      function setColor(kind, btn, silent) {
+        if (!btn) return;
+        radio(kind, btn);
         var color = btn.getAttribute('data-color');
-        studio.style.setProperty('--' + kind, color);   // SVG-коробка и цветные пятна фона
-        $$('[data-pick-name="' + kind + '"]', main).forEach(function (el) { el.textContent = btn.getAttribute('data-name'); });
-        if (!silent) {
-          var ev;
-          var detail = { kind: kind, color: color, metal: btn.hasAttribute('data-metal') };
-          try { ev = new CustomEvent('dargo:pack', { detail: detail }); }
-          catch (e) { ev = document.createEvent('CustomEvent'); ev.initCustomEvent('dargo:pack', false, false, detail); }
-          document.dispatchEvent(ev);
+        studio.style.setProperty('--' + kind, color);   // рисунок коробки, значки форм и цветные пятна фона
+        names(kind, btn.getAttribute('data-name'));
+        if (!btn.hasAttribute('data-premium')) state.basicPick[kind] = btn;
+        if (!silent) send({ kind: kind, color: color, metal: btn.hasAttribute('data-metal') });
+      }
+
+      // Форма: в 3D и на рисунке, который стоит вместо 3D
+      function setShape(id, silent) {
+        var btn = $('[data-pick="shape"][data-shape="' + id + '"]', studio);
+        if (!btn) return;
+        radio('shape', btn);
+        names('shape', btn.getAttribute('data-name'));
+        var note = $('[data-shape-note]', studio);
+        if (note) note.textContent = btn.getAttribute('data-note');
+        if (state.tier !== 'basic') state.premiumShape = id;
+        if (id === state.shape) return;
+        state.shape = id;
+        host.setAttribute('data-shape', id);
+        var sh = shapes.filter(function (s) { return s.id === id; })[0];
+        var svg = $('.pk-box', host);
+        if (svg && sh) svg.outerHTML = isoBox(sh);
+        if (!silent) send({ kind: 'shape', shape: id });
+      }
+
+      // Вариант упаковки: у базовой — классическая форма и свои цвета,
+      // у премиальной — последняя выбранная форма и все цвета
+      function setTier(id, silent) {
+        var t = tiers.filter(function (x) { return x.id === id; })[0];
+        if (!t) return;
+        state.tier = id;
+        studio.setAttribute('data-tier', id);
+        $$('.tier-switch__btn', studio).forEach(function (b) {
+          var on = b.getAttribute('data-tier') === id;
+          b.setAttribute('aria-checked', String(on));
+          b.tabIndex = on ? 0 : -1;
+        });
+        // Закрытый блок — вне фокуса и вне чтения сразу (inert), не дожидаясь конца анимации
+        $$('[data-fold]', studio).forEach(function (f) {
+          var open = f.getAttribute('data-fold') === id;
+          f.classList.toggle('is-open', open);
+          f.inert = !open;
+        });
+        $$('[data-pick-tier]', main).forEach(function (el) { el.textContent = plain(t.name); });
+        $$('[data-pick-price]', main).forEach(function (el) { el.textContent = plain(t.price); });
+        if (!silent) send({ kind: 'tier', tier: id });
+        var basic = id === 'basic';
+        if (shapes[0]) setShape(basic ? shapes[0].id : state.premiumShape, silent);
+        if (basic) {
+          ['box', 'ribbon'].forEach(function (kind) {
+            var cur = checked(kind);
+            if (cur && cur.hasAttribute('data-premium')) {
+              setColor(kind, state.basicPick[kind] || $('[data-pick="' + kind + '"]:not([data-premium])', studio), silent);
+            }
+          });
         }
       }
+
+      // Стрелки — как в обычной радиогруппе (только по видимым вариантам)
+      function arrows(sel, pick) {
+        return function (e) {
+          var d = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 0;
+          if (!d) return;
+          e.preventDefault();
+          var all = $$(sel, studio).filter(function (b) { return b.offsetParent !== null; });
+          var n = all[(all.indexOf(e.currentTarget) + d + all.length) % all.length];
+          pick(n);
+          n.focus();
+        };
+      }
+
       ['box', 'ribbon'].forEach(function (kind) {
-        var all = $$('[data-pick="' + kind + '"]', main);
-        all.forEach(function (b, i) {
-          b.addEventListener('click', function () { set(kind, b); });
-          // Стрелки переключают цвет, как в обычной группе радиокнопок
-          b.addEventListener('keydown', function (e) {
-            var d = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 0;
-            if (!d) return;
-            e.preventDefault();
-            var n = all[(i + d + all.length) % all.length];
-            set(kind, n);
-            n.focus();
-          });
+        var sel = '[data-pick="' + kind + '"]';
+        var pick = function (b) { setColor(kind, b); };
+        $$(sel, studio).forEach(function (b) {
+          b.addEventListener('click', function () { pick(b); });
+          b.addEventListener('keydown', arrows(sel, pick));
         });
-        if (all[0]) set(kind, all[0], true);
+        setColor(kind, checked(kind), true);
       });
+      var pickShape = function (b) { setShape(b.getAttribute('data-shape')); };
+      $$('[data-pick="shape"]', studio).forEach(function (b) {
+        b.addEventListener('click', function () { pickShape(b); });
+        b.addEventListener('keydown', arrows('[data-pick="shape"]', pickShape));
+      });
+      var pickTier = function (b) { setTier(b.getAttribute('data-tier')); };
+      $$('.tier-switch__btn', studio).forEach(function (b) {
+        b.addEventListener('click', function () { pickTier(b); });
+        b.addEventListener('keydown', arrows('.tier-switch__btn', pickTier));
+      });
+      // «Открыть премиальную» под цветами базовой — фокус на первую форму
+      $$('[data-tier-set]', studio).forEach(function (b) {
+        b.addEventListener('click', function () {
+          setTier(b.getAttribute('data-tier-set'));
+          var first = checked('shape');
+          if (first) first.focus({ preventScroll: true });
+        });
+      });
+      // «Примерить …» в карточках вариантов — выбрать вариант и плавно к примерочной
+      $$('[data-tier-try]', main).forEach(function (a) {
+        a.addEventListener('click', function (e) {
+          e.preventDefault();
+          setTier(a.getAttribute('data-tier-try'));
+          var smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          studio.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+        });
+      });
+      if (shapes[0]) setShape(shapes[0].id, true);
+      setTier(state.tier, true);
     }
 
-    // Коробка в изометрии (SVG): цвета берутся из CSS-переменных --box и --ribbon
-    function boxSvg() {
-      return '<svg class="pk-box" viewBox="0 0 400 360" role="img" aria-label="Пример коробки с лентой">' +
-        '<ellipse class="pk-shadow" cx="200" cy="318" rx="170" ry="34"/>' +
-        // корпус
-        '<path class="f-box" d="M60 176 L200 256 L200 330 L60 250 Z"/><path class="f-shade-l" d="M60 176 L200 256 L200 330 L60 250 Z"/>' +
-        '<path class="f-box" d="M200 256 L340 176 L340 250 L200 330 Z"/><path class="f-shade-r" d="M200 256 L340 176 L340 250 L200 330 Z"/>' +
-        // лента на корпусе (правая грань)
-        '<path class="f-rib" d="M317 189 L339 177 L339 251 L317 263 Z"/><path class="f-shade-r" d="M317 189 L339 177 L339 251 L317 263 Z"/>' +
-        // крышка: боковые грани
-        '<path class="f-box" d="M46 140 L200 228 L200 262 L46 174 Z"/><path class="f-shade-lid-l" d="M46 140 L200 228 L200 262 L46 174 Z"/>' +
-        '<path class="f-box" d="M200 228 L354 140 L354 174 L200 262 Z"/><path class="f-shade-lid-r" d="M200 228 L354 140 L354 174 L200 262 Z"/>' +
-        '<path class="f-rib" d="M317 161 L339 149 L339 183 L317 195 Z"/><path class="f-shade-lid-r" d="M317 161 L339 149 L339 183 L317 195 Z"/>' +
-        // крышка: верх, скошенные швы, табличка
-        '<path class="f-box" d="M200 52 L354 140 L200 228 L46 140 Z"/><path class="f-light" d="M200 52 L354 140 L200 228 L46 140 Z"/>' +
-        '<path class="f-seam" d="M200 60 L200 104 M346 140 L262 140 M200 220 L200 176 M54 140 L138 140"/>' +
-        '<path class="f-plate" d="M200 104 L262 140 L200 176 L138 140 Z"/>' +
-        '<path class="f-plate-line" d="M200 112 L248 140 L200 168 L152 140 Z"/>' +
-        // лента сверху (спереди назад) и бант
-        '<path class="f-rib" d="M163 73 L185 61 L339 149 L317 161 Z"/><path class="f-light" d="M163 73 L185 61 L339 149 L317 161 Z"/>' +
-        '<g class="pk-bow" transform="translate(33 -34)">' +
-          '<path class="f-rib" d="M214 140 C 236 104, 286 108, 276 132 C 270 148, 236 150, 214 140 Z"/>' +
-          '<path class="f-rib" d="M206 140 C 184 104, 134 108, 144 132 C 150 148, 184 150, 206 140 Z"/>' +
-          '<path class="f-shade-bow" d="M214 140 C 240 134, 262 132, 276 132 C 270 148, 236 150, 214 140 Z"/>' +
-          '<path class="f-shade-bow" d="M206 140 C 180 134, 158 132, 144 132 C 150 148, 184 150, 206 140 Z"/>' +
-          '<path class="f-rib" d="M204 146 L186 196 L196 192 L200 204 L212 150 Z"/>' +
-          '<path class="f-rib" d="M216 146 L236 192 L226 190 L224 202 L208 150 Z"/>' +
-          '<ellipse class="f-rib" cx="210" cy="141" rx="13" ry="9"/><ellipse class="f-light" cx="208" cy="139" rx="7" ry="4"/>' +
-        '</g>' +
-      '</svg>';
+    /* Коробка в изометрии (SVG) любой формы: рисунок вместо 3D и значки форм.
+       Размеры — те же, что у 3D (DargoKit.formDims из js/boxkit.js), цвета —
+       из CSS-переменных --box и --ribbon. icon — значок: без таблички и банта */
+    function isoBox(sh, icon) {
+      var Kit = window.DargoKit;
+      if (!Kit || !Kit.formDims) return '';
+      var g = Kit.formDims(sh), form = g.form, hd = Kit.halfDepthAt;
+      var SC = 71, CX = Math.cos(Math.PI / 6) * SC, CY = 0.5 * SC;   // пикселей на единицу 3D
+      var LY = g.H - g.overlap, TY = LY + g.LH;                        // низ и верх крышки
+      var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+      function grow(x, y) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+      // Точка 3D → рисунок (камера сверху-спереди-справа)
+      function pr(x, y, z) {
+        var p = [(x - z) * CX, (x + z) * CY - y * SC];
+        grow(p[0], p[1]);
+        return p;
+      }
+      function d(pts) { return 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join('L') + 'Z'; }
+      function path(cls, pts, extra) { return '<path class="' + cls + '" d="' + d(pts) + '"' + (extra || '') + '/>'; }
+      // Контур в плане: точки [x, z]
+      function ring(w, dd) {
+        if (form === 'round') {
+          var out = [];
+          for (var i = 0; i < 48; i++) { var a = i / 48 * Math.PI * 2; out.push([Math.cos(a) * w / 2, Math.sin(a) * dd / 2]); }
+          return out;
+        }
+        if (form === 'hex') return [[w / 2, 0], [w / 4, dd / 2], [-w / 4, dd / 2], [-w / 2, 0], [-w / 4, -dd / 2], [w / 4, -dd / 2]];
+        return [[w / 2, -dd / 2], [w / 2, dd / 2], [-w / 2, dd / 2], [-w / 2, -dd / 2]];
+      }
+      // Внешняя нормаль ребра p→q в плане
+      function norm(p, q) {
+        var nx = q[1] - p[1], nz = p[0] - q[0];
+        if (nx * (p[0] + q[0]) + nz * (p[1] + q[1]) < 0) { nx = -nx; nz = -nz; }
+        var l = Math.hypot(nx, nz) || 1;
+        return [nx / l, nz / l];
+      }
+      // Тень грани: левые грани светлее, правые темнее (свет слева)
+      function shade(n, a, b) { return (a + (b - a) * Math.min(1, Math.max(0, (n[0] - n[1] + 1) / 2))).toFixed(3); }
+      // Выпуклая оболочка (силуэт стенок одним куском — без щелей между гранями)
+      function hull(pts) {
+        pts = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+        function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
+        var lo = [], up = [], i;
+        for (i = 0; i < pts.length; i++) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pts[i]) <= 0) lo.pop(); lo.push(pts[i]); }
+        for (i = pts.length - 1; i >= 0; i--) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], pts[i]) <= 0) up.pop(); up.push(pts[i]); }
+        return lo.slice(0, -1).concat(up.slice(0, -1));
+      }
+      // Стенки от y0 до y1: силуэт цвета коробки + тень каждой видимой грани
+      function walls(pl, y0, y1, a, b) {
+        var all = [];
+        pl.forEach(function (p) { all.push(pr(p[0], y0, p[1]), pr(p[0], y1, p[1])); });
+        var out = path('f-box', hull(all));
+        pl.forEach(function (p, i) {
+          var q = pl[(i + 1) % pl.length], n = norm(p, q);
+          if (n[0] + n[1] <= 0.02) return;   // грань смотрит от нас
+          out += path('f-shade', [pr(p[0], y0, p[1]), pr(q[0], y0, q[1]), pr(q[0], y1, q[1]), pr(p[0], y1, p[1])], ' fill-opacity="' + shade(n, a, b) + '"');
+        });
+        return out;
+      }
+
+      var out = '';
+      // Тень на полу — под корпусом
+      if (!icon) {
+        var foot = ring(g.W, g.D).map(function (p) { return pr(p[0], 0, p[1]); });
+        var fx = foot.map(function (p) { return p[0]; }), fy = foot.map(function (p) { return p[1]; });
+        var cx = (Math.min.apply(0, fx) + Math.max.apply(0, fx)) / 2, cy = (Math.min.apply(0, fy) + Math.max.apply(0, fy)) / 2;
+        var rx = (Math.max.apply(0, fx) - cx) * 1.1, ry = (Math.max.apply(0, fy) - cy) * 0.62;
+        cy += ry * 0.7;
+        grow(cx - rx, cy - ry); grow(cx + rx, cy + ry);
+        out += '<ellipse class="pk-shadow" cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" rx="' + rx.toFixed(1) + '" ry="' + ry.toFixed(1) + '"/>';
+      }
+      out += walls(ring(g.W, g.D), 0, LY, 0.2, 0.36);       // корпус
+      out += walls(ring(g.LW, g.LD), LY, TY, 0.1, 0.26);   // бока крышки
+
+      // Лента на передней стенке крышки
+      var x1 = g.RX - g.RW / 2, x2 = g.RX + g.RW / 2;
+      var z1 = hd(form, g.LW, g.LD, x1), z2 = hd(form, g.LW, g.LD, x2);
+      var band = [pr(x1, LY, z1 + 0.004), pr(x2, LY, z2 + 0.004), pr(x2, TY, z2 + 0.004), pr(x1, TY, z1 + 0.004)];
+      out += path('f-rib', band) + path('f-shade', band, ' fill-opacity="' + shade(norm([x1, z1], [x2, z2]), 0.1, 0.26) + '"');
+
+      // Верх крышки
+      var top = ring(g.LW, g.LD).map(function (p) { return pr(p[0], TY, p[1]); });
+      out += path('f-box', top) + path('f-light', top);
+      if (!icon) {
+        // Швы от углов к табличке (у прямоугольной) или бороздка по контуру
+        if (form === 'rect') {
+          var seams = '';
+          [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(function (c) {
+            var a = pr(c[0] * (g.LW / 2 - 0.06), TY, c[1] * (g.LD / 2 - 0.06));
+            var b = pr(g.PX + c[0] * (g.PW / 2 + 0.035), TY, c[1] * (g.PD / 2 + 0.035));
+            seams += 'M' + a[0].toFixed(1) + ' ' + a[1].toFixed(1) + 'L' + b[0].toFixed(1) + ' ' + b[1].toFixed(1);
+          });
+          out += '<path class="f-seam" d="' + seams + '"/>';
+        } else {
+          out += '<path class="f-seam" d="' + d(ring(g.LW - 0.3, g.LD - 0.3).map(function (p) { return pr(p[0], TY, p[1]); })) + '"/>';
+        }
+        // Табличка
+        [[0, 'f-plate'], [0.07, 'f-plate-line']].forEach(function (pl) {
+          var pw = g.PW / 2 - pl[0], pd = g.PD / 2 - pl[0];
+          out += path(pl[1], [pr(g.PX - pw, TY, -pd), pr(g.PX + pw, TY, -pd), pr(g.PX + pw, TY, pd), pr(g.PX - pw, TY, pd)]);
+        });
+      }
+      // Лента сверху и бант (у значка — только узелок)
+      var ribTop = [pr(x1, TY, -z1), pr(x2, TY, -z2), pr(x2, TY, z2), pr(x1, TY, z1)];
+      out += path('f-rib', ribTop) + path('f-light', ribTop);
+      var k = pr(g.RX, TY, -0.08);
+      if (icon) {
+        out += '<ellipse class="f-rib" cx="' + k[0].toFixed(1) + '" cy="' + (k[1] - 6).toFixed(1) + '" rx="20" ry="13"/>';
+      } else {
+        grow(k[0] - 78, k[1] - 42); grow(k[0] + 78, k[1] + 66);
+        out += '<g class="pk-bow" transform="translate(' + (k[0] - 210).toFixed(1) + ' ' + (k[1] - 141).toFixed(1) + ')">' + bowSvg() + '</g>';
+      }
+
+      var pad = icon ? 4 : 8;
+      var vb = [minX - pad, minY - pad, maxX - minX + pad * 2, maxY - minY + pad * 2].map(function (v) { return v.toFixed(1); }).join(' ');
+      return '<svg class="pk-box' + (icon ? ' pk-box--icon' : '') + '" viewBox="' + vb + '"' +
+        (icon ? ' aria-hidden="true" focusable="false"' : ' role="img" aria-label="' + esc(plain(sh.name)) + '"') + '>' + out + '</svg>';
+    }
+    // Бант (тот же рисунок у любой формы): узелок в точке (210, 141).
+    // Функция, а не переменная: её вызывают при рендере, раньше этой строки
+    function bowSvg() {
+      return '<path class="f-rib" d="M214 140 C 236 104, 286 108, 276 132 C 270 148, 236 150, 214 140 Z"/>' +
+        '<path class="f-rib" d="M206 140 C 184 104, 134 108, 144 132 C 150 148, 184 150, 206 140 Z"/>' +
+        '<path class="f-shade-bow" d="M214 140 C 240 134, 262 132, 276 132 C 270 148, 236 150, 214 140 Z"/>' +
+        '<path class="f-shade-bow" d="M206 140 C 180 134, 158 132, 144 132 C 150 148, 184 150, 206 140 Z"/>' +
+        '<path class="f-rib" d="M204 146 L186 196 L196 192 L200 204 L212 150 Z"/>' +
+        '<path class="f-rib" d="M216 146 L236 192 L226 190 L224 202 L208 150 Z"/>' +
+        '<ellipse class="f-rib" cx="210" cy="141" rx="13" ry="9"/><ellipse class="f-light" cx="208" cy="139" rx="7" ry="4"/>';
     }
   };
 })();

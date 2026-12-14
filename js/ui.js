@@ -45,12 +45,14 @@
     return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ₽';
   }
 
-  // Подстановка шаблонов {packaging}, {commissionPercent} из DARGO.prices
+  // Подстановка шаблонов {packagingPremium}, {commissionPercent} из DARGO.prices
   function tpl(str) {
     return String(str).replace(/\{(\w+)\}/g, function (m, key) {
       var v = D.prices && D.prices[key];
       if (v == null) return m;
-      return /Percent$/.test(key) ? v + ' %' : formatPrice(v);
+      if (/Percent$/.test(key)) return v + ' %';
+      // Цена 0 выводится словом (ui.free — «бесплатно»)
+      return v === 0 && D.ui && D.ui.free ? D.ui.free : formatPrice(v);
     });
   }
 

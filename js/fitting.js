@@ -6,8 +6,13 @@
    и ленты меняются плавно, на лету.
    • потянуть — повернуть (с инерцией); стрелки на клавиатуре — тоже;
    • через пару секунд без касаний коробка сама медленно вращается;
-   • цвета приходят из pages.js событием document → «dargo:pack»
-     { kind: 'box' | 'ribbon', color: '#HEX', metal: true|false };
+   • цвета и форма приходят из pages.js событием document → «dargo:pack»:
+     { kind: 'box' | 'ribbon', color: '#HEX', metal: true|false },
+     { kind: 'shape', shape: 'round' } — форма коробки (премиальная упаковка),
+     { kind: 'tier', tier: 'basic' | 'premium' } — выбран вариант упаковки;
+   • формы (data.js → packaging.shapes) собираются кодом (js/boxkit.js) при
+     первом выборе; старая коробка «уходит в пол», новая вырастает на её месте,
+     камера и тень плавно подстраиваются под размер;
    • рисуем только когда примерочная на экране и вкладка активна;
    • плавность: коробка не «прилипает» к рывкам мыши, а мягко догоняет
      руку; на Retina кадр в 1,5x (а не 2x) — пиксели и так мелкие, а
@@ -95,8 +100,11 @@
        ------------------------------------------------------------------------ */
     var scene = new THREE.Scene();
     var camera = new THREE.PerspectiveCamera(30, 1, 0.1, 60);
+    // Формы коробки; первая (классика) — основная: её крышка делит текстуру с набором
+    var SHAPES = (D.packaging && D.packaging.shapes) || [];
     var K = window.DargoKit(THREE, renderer, {
-      top: isMobile ? 1024 : 2048,
+      dims: SHAPES[0] ? window.DargoKit.formDims(SHAPES[0]) : null,
+      top: isMobile ? 1024 : 1536,      // крышка в окне примерочной — до ~700 px, больше не нужно
       segs: isMobile ? 48 : 72,
       box: currentColor('box') || '#1C1613',
       ribbon: currentColor('ribbon') || '#2B3A73',
@@ -118,54 +126,130 @@
     scene.add(fill);
 
     /* ------------------------------------------------------------------------
-       Коробка: корпус, тиснение, «тень» под крышкой, крышка с лентой и бантом
-       pivot (наклон и поворот) → gift (центрирование по высоте)
+       Коробки разных форм: корпус, тиснение, «тень» под крышкой, крышка с лентой.
+       Каждая собирается один раз, при первом выборе формы, и дальше хранится.
+       pivot (наклон и поворот) → gift.group (центр по высоте; масштаб — при смене формы)
        ------------------------------------------------------------------------ */
     var pivot = new THREE.Group();
-    var gift = new THREE.Group();
     scene.add(pivot);
-    pivot.add(gift);
-
-    var LID_Y = G.H - G.overlap;                 // низ крышки
-    var TOP = LID_Y + G.LH + 0.3;                // примерно верх банта
-    gift.position.y = -TOP / 2;
-
     var mats = K.mats;
-    gift.add(new THREE.Mesh(K.roundedBlock(G.W, G.D, G.H, G.R, 0.015), mats.box));
+    // Мягкая тень от крышки на стенках корпуса (общая для всех форм)
+    var lidShadeMat = new THREE.MeshBasicMaterial({
+      color: 0x000000, alphaMap: K.gradientTexture(), transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide
+    });
 
-    var foil = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.34), mats.foil);
-    foil.position.set(0, LID_Y * 0.5, G.D / 2 + 0.003);
-    gift.add(foil);
+    function shapeById(id) {
+      for (var i = 0; i < SHAPES.length; i++) if (SHAPES[i].id === id) return SHAPES[i];
+      return null;
+    }
+    var gifts = {};
 
-    // Мягкая тень от крышки на стенках корпуса
-    (function () {
-      var hh = 0.17, parts = [];
-      [[G.W + 0.012, 0, G.D / 2 + 0.005, 0], [G.W + 0.012, 0, -G.D / 2 - 0.005, Math.PI],
-       [G.D + 0.012, G.W / 2 + 0.005, 0, Math.PI / 2], [G.D + 0.012, -G.W / 2 - 0.005, 0, -Math.PI / 2]].forEach(function (s) {
-        var g = new THREE.PlaneGeometry(s[0], hh);
-        g.rotateY(s[3]);
-        g.translate(s[1], LID_Y - hh / 2, s[2]);
-        parts.push(g);
+    function buildGift(id) {
+      var main = !SHAPES.length || id === SHAPES[0].id;
+      var sh = shapeById(id);
+      var G = main || !sh ? K.G : window.DargoKit.formDims(sh);
+      var form = G.form || 'rect';
+      var LID_Y = G.H - G.overlap;                 // низ крышки
+      var TOP = LID_Y + G.LH + 0.3;                // примерно верх банта
+      var group = new THREE.Group();
+      group.position.y = -TOP / 2;
+
+      group.add(new THREE.Mesh(K.formBlock(form, G.W, G.D, G.H, G.R, 0.015), mats.box));
+
+      // Золотое тиснение на передней стенке; у круглой — изогнуто по стенке.
+      // На низкой коробке — меньше, чтобы поместилось под крышкой
+      var fs = Math.min(1, LID_Y * 0.78 / 0.34);
+      var foilGeo = new THREE.PlaneGeometry(1.1 * fs, 0.34 * fs, form === 'round' ? 24 : 1, 1);
+      var fp = foilGeo.attributes.position;
+      for (var i = 0; i < fp.count; i++) fp.setZ(i, K.halfDepthAt(form, G.W, G.D, fp.getX(i)) + 0.003);
+      foilGeo.computeVertexNormals();
+      var foil = new THREE.Mesh(foilGeo, mats.foil);
+      foil.position.y = LID_Y * 0.5;
+      group.add(foil);
+
+      // Тень от крышки: полоса по контуру стенок сразу под крышкой
+      var pts = K.formPath(new THREE.Shape(), form, G.W + 0.012, G.D + 0.012, G.R).getPoints(form === 'round' ? 48 : 6);
+      var hh = 0.17, pos = [], uv = [], idx = [];
+      pts.forEach(function (p, n) {
+        pos.push(p.x, LID_Y, -p.y, p.x, LID_Y - hh, -p.y);
+        uv.push(n / (pts.length - 1), 1, n / (pts.length - 1), 0);
+        if (n) { var a = (n - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       });
-      gift.add(new THREE.Mesh(K.mergeGeometries(parts), new THREE.MeshBasicMaterial({
-        color: 0x000000, alphaMap: K.gradientTexture(), transparent: true, opacity: 0.55, depthWrite: false
-      })));
-      parts.forEach(function (g) { g.dispose(); });
-    })();
+      var shadeGeo = new THREE.BufferGeometry();
+      shadeGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      shadeGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      shadeGeo.setIndex(idx);
+      group.add(new THREE.Mesh(shadeGeo, lidShadeMat));
 
-    var lid = K.buildLid().group;
-    lid.position.y = LID_Y;
-    gift.add(lid);
+      var lid = main ? K.buildLid() : K.buildLid(G);
+      lid.group.position.y = LID_Y;
+      group.add(lid.group);
+      lid.top.color.copy(mats.box.color);
+      if (lid.top.map) renderer.initTexture(lid.top.map);   // загрузить текстуру сразу, а не в кадре появления
+
+      // Рамка для камеры: радиус при вращении и высота
+      var half = form === 'round' ? G.LW / 2 + 0.25 : form === 'hex' ? G.LW / 2 + 0.15 : Math.hypot(G.LW, G.LD) / 2 + 0.1;
+      return { id: id, group: group, top: lid.top, frame: { half: half, top: TOP, lw: G.LW, ld: G.LD }, p: 1, out: 0 };
+    }
+    function gift(id) { return gifts[id] || (gifts[id] = buildGift(id)); }
 
     // Мягкая тень на «полу» (не вращается вместе с коробкой). Размер — такой,
-    // чтобы тень целиком помещалась в окно 3D и не обрезалась его краями
+    // чтобы тень целиком помещалась в окно 3D и не обрезалась его краями;
+    // под коробку другой формы — растягивается
     var blob = new THREE.Mesh(
       new THREE.PlaneGeometry(3.7, 3.1),
       new THREE.MeshBasicMaterial({ map: K.radialTexture('rgba(40,26,18,0.5)', 'rgba(40,26,18,0)'), transparent: true, depthWrite: false })
     );
     blob.rotation.x = -Math.PI / 2;
-    blob.position.y = -TOP / 2 - 0.32;
     scene.add(blob);
+
+    /* Смена формы: старая коробка «уходит в пол» (0,3 с), новая вырастает
+       с лёгким перелётом (0,6 с), камера и тень подстраиваются под размер */
+    var startId = host.getAttribute('data-shape');
+    if (!shapeById(startId)) startId = SHAPES[0] ? SHAPES[0].id : 'classic';
+    var shown = gift(startId);
+    pivot.add(shown.group);
+    var leaving = [];
+    var frameNow = { half: shown.frame.half, top: shown.frame.top, lw: shown.frame.lw, ld: shown.frame.ld };
+    var frameTo = shown.frame;
+
+    function setShape(id) {
+      if (!shapeById(id) || id === shown.id) return;
+      var next = gift(id);
+      leaving = leaving.filter(function (g) { return g !== next; });
+      if (reduced) {
+        pivot.remove(shown.group);
+        next.p = 1;
+        next.group.scale.setScalar(1);
+      } else {
+        shown.out = 0;
+        leaving.push(shown);
+        next.p = -0.35;                    // ждёт, пока старая уйдёт наполовину
+        next.group.scale.setScalar(0.0001);
+        vYaw += 1.3;                       // поворот «на подиуме»
+      }
+      pivot.add(next.group);
+      shown = next;
+      frameTo = next.frame;
+      wake();
+    }
+
+    // Выбрали премиальную — пока человек смотрит, заранее собираем остальные формы
+    // (по одной в свободное время), чтобы смена формы была мгновенной
+    var prebuilt = false;
+    function prebuild() {
+      if (prebuilt) return;
+      prebuilt = true;
+      var queue = SHAPES.map(function (sh) { return sh.id; }).filter(function (id) { return !gifts[id]; });
+      function later(fn) {
+        if (window.requestIdleCallback) window.requestIdleCallback(fn, { timeout: 1500 });
+        else setTimeout(fn, 160);
+      }
+      (function next() {
+        if (!queue.length) return;
+        later(function () { gift(queue.shift()); next(); });
+      })();
+    }
 
     /* ------------------------------------------------------------------------
        Цвета: целевые значения, к которым материалы плавно «подтягиваются».
@@ -185,7 +269,7 @@
     var metal = target.metal;
     // Первый кадр — сразу в выбранных цветах
     mats.box.color.copy(target.box);
-    mats.lidTop.color.copy(target.box);
+    for (var gid in gifts) gifts[gid].top.color.copy(target.box);
     mats.ribbon.color.copy(target.ribbon);
     K.syncSheen();
 
@@ -195,6 +279,8 @@
 
     document.addEventListener('dargo:pack', function (e) {
       var d = e.detail || {};
+      if (d.kind === 'shape') { setShape(d.shape); return; }
+      if (d.kind === 'tier') { if (d.tier === 'premium') prebuild(); return; }
       if (d.kind === 'box') boxTarget(d.color);
       if (d.kind === 'ribbon') ribbonTarget(d.color, d.metal);
       // Лёгкий «кивок» коробки при смене цвета — отклик на выбор
@@ -272,14 +358,20 @@
       var w = host.clientWidth || 1, h = host.clientHeight || 1;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      placeCamera();
+      wake();
+    }
+    // Камера и тень — по рамке текущей коробки (frameNow плавно идёт к frameTo)
+    function placeCamera() {
+      var f = frameNow;
       var t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      var half = Math.hypot(G.LW, G.LD) / 2 + 0.1;               // радиус при вращении
-      var dist = Math.max(half / (t * camera.aspect), (TOP / 2 + 0.9) / t) * 1.04;
+      var dist = Math.max(f.half / (t * camera.aspect), (f.top / 2 + 0.9) / t) * 1.04;
       var el = 0.4;                                              // камера чуть сверху
       camera.position.set(0, Math.sin(el) * dist, Math.cos(el) * dist);
       camera.lookAt(0, -0.1, 0);
       camera.updateProjectionMatrix();
-      wake();
+      blob.position.y = -f.top / 2 - 0.32;
+      blob.scale.set(f.lw / 2.6, f.ld / 2.4, 1);
     }
     if (window.ResizeObserver) new ResizeObserver(resize).observe(host);
     else window.addEventListener('resize', resize);
@@ -352,11 +444,34 @@
     if (Math.abs(yaw - shownYaw) > 0.0004 || Math.abs(pitch - shownPitch) > 0.0004) busy = true;
     pivot.rotation.set(shownPitch, shownYaw, 0);
 
+      // Смена формы: уходящие коробки сжимаются в пол, новая вырастает с перелётом
+      for (var li = leaving.length - 1; li >= 0; li--) {
+        var lg = leaving[li];
+        lg.out = Math.min(1, lg.out + dt / 0.3);
+        lg.group.scale.setScalar(Math.max(0.0001, 1 - lg.out * lg.out * lg.out));
+        if (lg.out >= 1) { pivot.remove(lg.group); lg.group.scale.setScalar(1); leaving.splice(li, 1); }
+        busy = true;
+      }
+      if (shown.p < 1) {
+        shown.p = Math.min(1, shown.p + dt / 0.6);
+        var q = Math.max(0, shown.p) - 1;
+        shown.group.scale.setScalar(Math.max(0.0001, 1 + 2.1 * q * q * q + 1.1 * q * q));
+        busy = true;
+      }
+      // Камера и тень — плавно к размеру новой коробки
+      var kc = 1 - Math.exp(-dt * 5), moved = false;
+      ['half', 'top', 'lw', 'ld'].forEach(function (key) {
+        var dv = frameTo[key] - frameNow[key];
+        if (Math.abs(dv) > 0.0005) { frameNow[key] += dv * kc; moved = true; }
+        else frameNow[key] = frameTo[key];
+      });
+      if (moved) { placeCamera(); busy = true; }
+
       // Цвета — плавно к выбранным
       var k = 1 - Math.exp(-dt * 7);
       if (!mats.box.color.equals(target.box)) {
         mats.box.color.lerp(target.box, k);
-        mats.lidTop.color.copy(mats.box.color);
+        for (var id in gifts) gifts[id].top.color.copy(mats.box.color);   // верх крышки каждой формы
         busy = busy || colorDist(mats.box.color, target.box) > 0.001;
       }
       if (!mats.ribbon.color.equals(target.ribbon) || Math.abs(metal - target.metal) > 0.001) {
@@ -400,7 +515,11 @@
     document.documentElement.classList.add('has-fitting');
     wake();
 
-    // Для проверки из консоли: DargoFitting.scene, DargoFitting.render()
-    window.DargoFitting = { scene: scene, camera: camera, renderer: renderer, render: function () { renderer.render(scene, camera); } };
+    // Для проверки из консоли: DargoFitting.scene, DargoFitting.render(), DargoFitting.shape()
+    window.DargoFitting = {
+      scene: scene, camera: camera, renderer: renderer,
+      render: function () { renderer.render(scene, camera); },
+      shape: function () { return shown.id; }
+    };
   }
 })();
